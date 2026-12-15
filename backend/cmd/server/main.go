@@ -1,0 +1,92 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	chimiddleware "github.com/go-chi/chi/v5/middleware"
+
+	"insightql/backend/internal/config"
+	"insightql/backend/internal/database"
+	"insightql/backend/internal/handlers"
+	"insightql/backend/internal/middleware"
+	"insightql/backend/internal/utils"
+)
+
+func main() {
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("Configuration error: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	pools, err := database.NewDBPools(ctx, cfg.DatabaseURL, cfg.ReadOnlyDatabaseURL)
+	if err != nil {
+		log.Fatalf("Database initialization error: %v", err)
+	}
+	defer pools.Close()
+
+	schemaService := database.NewSchemaService(pools.AppPool)
+	schemaHandler := handlers.NewSchemaHandler(schemaService)
+
+	r := chi.NewRouter()
+	r.Use(chimiddleware.Logger)
+	r.Use(chimiddleware.Recoverer)
+	r.Use(middleware.CORS(cfg.CorsOrigin))
+
+	r.Get("/health", func(w http.ResponseWriter, req *http.Request) {
+		if err := pools.HealthCheck(req.Context()); err != nil {
+			utils.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{
+				"status":   "unhealthy",
+				"database": err.Error(),
+			})
+			return
+		}
+		dbName, _ := pools.GetDatabaseName(req.Context())
+		utils.WriteJSON(w, http.StatusOK, map[string]string{
+			"status":        "ok",
+			"database":      "connected",
+			"database_name": dbName,
+		})
+	})
+
+	r.Route("/api", func(api chi.Router) {
+		api.Get("/schema", schemaHandler.GetSchema)
+		api.Get("/schema/relationships", schemaHandler.GetRelationships)
+	})
+
+	srv := &http.Server{
+		Addr:         ":" + cfg.Port,
+		Handler:      r,
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 30 * time.Second,
+		IdleTimeout:  60 * time.Second,
+	}
+
+	go func() {
+		log.Printf("InsightQL Go backend listening on http://localhost:%s", cfg.Port)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("Server error: %v", err)
+		}
+	}()
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+
+	log.Println("Shutting down server...")
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer shutdownCancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("Forced shutdown: %v", err)
+	}
+}
