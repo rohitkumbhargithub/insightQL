@@ -13,10 +13,12 @@ import (
 	"github.com/go-chi/chi/v5"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
 
+	"insightql/backend/internal/ai"
 	"insightql/backend/internal/config"
 	"insightql/backend/internal/database"
 	"insightql/backend/internal/handlers"
 	"insightql/backend/internal/middleware"
+	"insightql/backend/internal/services"
 	"insightql/backend/internal/utils"
 )
 
@@ -36,7 +38,15 @@ func main() {
 	defer pools.Close()
 
 	schemaService := database.NewSchemaService(pools.AppPool)
+	sqlValidator := services.NewSQLValidator(cfg.MaxQueryRows)
+	queryExecutor := services.NewQueryExecutor(pools.ReadOnlyPool, sqlValidator, cfg.QueryTimeoutMs)
+	historyService := services.NewHistoryService(pools.AppPool)
+
 	schemaHandler := handlers.NewSchemaHandler(schemaService)
+	sqlHandler := handlers.NewSQLHandler(sqlValidator, queryExecutor, historyService)
+	dashboardHandler := handlers.NewDashboardHandler(historyService)
+	toolRegistry := ai.NewToolRegistry(schemaService, sqlValidator, queryExecutor)
+	aiHandler := handlers.NewAIHandler(cfg, toolRegistry, historyService)
 
 	r := chi.NewRouter()
 	r.Use(chimiddleware.Logger)
@@ -60,8 +70,23 @@ func main() {
 	})
 
 	r.Route("/api", func(api chi.Router) {
+		api.Post("/ai/query", aiHandler.Query)
 		api.Get("/schema", schemaHandler.GetSchema)
 		api.Get("/schema/relationships", schemaHandler.GetRelationships)
+		api.Post("/sql/validate", sqlHandler.Validate)
+		api.Post("/sql/execute", sqlHandler.Execute)
+		api.Get("/dashboard/summary", dashboardHandler.GetSummary)
+		api.Get("/query-history", dashboardHandler.GetHistory)
+		api.Get("/settings", func(w http.ResponseWriter, req *http.Request) {
+			dbName, _ := pools.GetDatabaseName(req.Context())
+			utils.WriteJSON(w, http.StatusOK, map[string]any{
+				"ai_provider":      cfg.AIProvider,
+				"ai_model":         cfg.AIModel,
+				"query_timeout_ms": cfg.QueryTimeoutMs,
+				"max_query_rows":   cfg.MaxQueryRows,
+				"database_name":    dbName,
+			})
+		})
 	})
 
 	srv := &http.Server{

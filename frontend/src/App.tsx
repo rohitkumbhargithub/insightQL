@@ -1,38 +1,56 @@
 import { createSignal, For, onMount, Show } from 'solid-js';
-import { fetchHealth, fetchRelationships, fetchSchema } from './services/api';
-import type { HealthResponse, Relationship, TableSchema } from './types/schema';
+import AIQueryWorkspace from './pages/AIQueryWorkspace';
+import AnalyticsDashboard from './pages/AnalyticsDashboard';
+import QueryHistory from './pages/QueryHistory';
+import SchemaExplorer from './pages/SchemaExplorer';
+import SettingsPage from './pages/SettingsPage';
+import { fetchHealth } from './services/api';
+import type { HealthResponse } from './types/schema';
+
+type NavTab = 'dashboard' | 'workspace' | 'schema' | 'history' | 'settings';
+
+const NAV_ITEMS: { id: NavTab; label: string }[] = [
+  { id: 'dashboard', label: 'Analytics Dashboard' },
+  { id: 'workspace', label: 'AI Query Workspace' },
+  { id: 'schema', label: 'Schema Explorer' },
+  { id: 'history', label: 'Query History' },
+  { id: 'settings', label: 'Settings' },
+];
 
 export default function App() {
+  const [activeTab, setActiveTab] = createSignal<NavTab>('dashboard');
   const [health, setHealth] = createSignal<HealthResponse | null>(null);
-  const [tables, setTables] = createSignal<TableSchema[]>([]);
-  const [relationships, setRelationships] = createSignal<Relationship[]>([]);
-  const [loading, setLoading] = createSignal(true);
-  const [error, setError] = createSignal<string | null>(null);
+  const [checkingHealth, setCheckingHealth] = createSignal(true);
+  const [pendingQuestion, setPendingQuestion] = createSignal<string | undefined>(undefined);
+  const [pendingSQL, setPendingSQL] = createSignal<string | undefined>(undefined);
 
-  const loadBackendData = async () => {
-    setLoading(true);
-    setError(null);
+  const checkHealth = async () => {
+    setCheckingHealth(true);
     try {
-      const [healthData, schemaData, relData] = await Promise.all([
-        fetchHealth(),
-        fetchSchema(),
-        fetchRelationships(),
-      ]);
-      setHealth(healthData);
-      setTables(schemaData);
-      setRelationships(relData);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to reach Go backend';
-      setError(msg);
+      const h = await fetchHealth();
+      setHealth(h);
+    } catch {
       setHealth(null);
     } finally {
-      setLoading(false);
+      setCheckingHealth(false);
     }
   };
 
   onMount(() => {
-    void loadBackendData();
+    void checkHealth();
   });
+
+  const openWorkspaceWithQuestion = (question: string) => {
+    setPendingSQL(undefined);
+    setPendingQuestion(question);
+    setActiveTab('workspace');
+  };
+
+  const openWorkspaceWithRerun = (question: string, sql: string) => {
+    setPendingQuestion(question);
+    setPendingSQL(sql);
+    setActiveTab('workspace');
+  };
 
   return (
     <div class="min-h-screen flex bg-slate-50 text-slate-900">
@@ -50,29 +68,41 @@ export default function App() {
           </div>
 
           <nav class="space-y-1 text-sm font-medium">
-            <div class="px-3 py-2 rounded-lg bg-indigo-50 text-indigo-700">
-              Schema Explorer (Phase 1)
-            </div>
-            <div class="px-3 py-2 rounded-lg text-slate-400 cursor-not-allowed">
-              Analytics Dashboard (Phase 4)
-            </div>
-            <div class="px-3 py-2 rounded-lg text-slate-400 cursor-not-allowed">
-              AI Query Workspace (Phase 4)
-            </div>
-            <div class="px-3 py-2 rounded-lg text-slate-400 cursor-not-allowed">
-              Query History (Phase 4)
-            </div>
+            <For each={NAV_ITEMS}>
+              {(item) => (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  class={`w-full text-left px-3 py-2.5 rounded-lg transition cursor-pointer ${
+                    activeTab() === item.id
+                      ? 'bg-indigo-50 text-indigo-700 font-semibold'
+                      : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              )}
+            </For>
           </nav>
         </div>
 
         <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
-          <div class="font-semibold text-slate-700">Backend Connection</div>
+          <div class="flex items-center justify-between">
+            <span class="font-semibold text-slate-700">Backend Connection</span>
+            <button
+              type="button"
+              onClick={() => void checkHealth()}
+              class="text-[11px] text-indigo-600 hover:underline cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
           <Show
             when={health()}
             fallback={
               <div class="flex items-center gap-2 text-rose-600">
                 <span class="w-2 h-2 rounded-full bg-rose-500" />
-                <span>{loading() ? 'Checking...' : 'Disconnected'}</span>
+                <span>{checkingHealth() ? 'Checking...' : 'Disconnected'}</span>
               </div>
             }
           >
@@ -94,91 +124,28 @@ export default function App() {
       </aside>
 
       {/* Main Content */}
-      <main class="flex-1 p-8 max-w-6xl">
-        <header class="flex items-center justify-between mb-6">
-          <div>
-            <h2 class="text-2xl font-bold text-slate-900">Database Schema Explorer</h2>
-            <p class="text-sm text-slate-500 mt-1">
-              Connected to Go backend at{' '}
-              <code class="px-1.5 py-0.5 rounded bg-slate-100 text-indigo-700">
-                {import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080'}
-              </code>
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void loadBackendData()}
-            class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium transition cursor-pointer"
-          >
-            Refresh Connection
-          </button>
-        </header>
-
-        <Show when={error()}>
-          {(errMsg) => (
-            <div class="mb-6 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm">
-              <strong>Connection Error:</strong> {errMsg()}. Make sure PostgreSQL is running and
-              start the Go server with <code class="font-mono">go run ./cmd/server</code>.
-            </div>
-          )}
+      <main class="flex-1 p-8 max-w-6xl overflow-y-auto">
+        <Show when={activeTab() === 'dashboard'}>
+          <AnalyticsDashboard onAskQuestion={openWorkspaceWithQuestion} />
         </Show>
-
-        <Show when={!loading() && !error()}>
-          {/* Tables Grid */}
-          <section class="grid grid-cols-1 md:grid-cols-2 gap-5 mb-8">
-            <For each={tables()}>
-              {(table) => (
-                <div class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-                  <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                    <span class="font-semibold text-slate-800">{table.table_name}</span>
-                    <span class="text-xs text-slate-500">{table.columns.length} columns</span>
-                  </div>
-                  <div class="divide-y divide-slate-100">
-                    <For each={table.columns}>
-                      {(col) => (
-                        <div class="px-4 py-2.5 flex items-center justify-between text-sm">
-                          <div class="flex items-center gap-2">
-                            <span class="font-mono text-slate-800">{col.name}</span>
-                            <Show when={col.is_primary_key}>
-                              <span class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-purple-100 text-purple-700">
-                                PK
-                              </span>
-                            </Show>
-                            <Show when={col.is_foreign_key}>
-                              <span class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-blue-100 text-blue-700">
-                                FK
-                              </span>
-                            </Show>
-                          </div>
-                          <span class="text-xs font-mono text-slate-500">{col.data_type}</span>
-                        </div>
-                      )}
-                    </For>
-                  </div>
-                </div>
-              )}
-            </For>
-          </section>
-
-          {/* Relationships */}
-          <section class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
-            <h3 class="text-base font-semibold text-slate-800 mb-3">Foreign Key Relationships</h3>
-            <div class="space-y-2">
-              <For each={relationships()}>
-                {(rel) => (
-                  <div class="flex items-center gap-2 text-sm font-mono text-slate-700 bg-slate-50 px-3 py-2 rounded-lg border border-slate-100">
-                    <span class="text-indigo-700">
-                      {rel.source_table}.{rel.source_column}
-                    </span>
-                    <span class="text-slate-400">→</span>
-                    <span class="text-purple-700">
-                      {rel.target_table}.{rel.target_column}
-                    </span>
-                  </div>
-                )}
-              </For>
-            </div>
-          </section>
+        <Show when={activeTab() === 'workspace'}>
+          <AIQueryWorkspace
+            initialQuestion={pendingQuestion()}
+            initialSQL={pendingSQL()}
+            onConsumedInitial={() => {
+              setPendingQuestion(undefined);
+              setPendingSQL(undefined);
+            }}
+          />
+        </Show>
+        <Show when={activeTab() === 'schema'}>
+          <SchemaExplorer />
+        </Show>
+        <Show when={activeTab() === 'history'}>
+          <QueryHistory onRerun={openWorkspaceWithRerun} />
+        </Show>
+        <Show when={activeTab() === 'settings'}>
+          <SettingsPage />
         </Show>
       </main>
     </div>
