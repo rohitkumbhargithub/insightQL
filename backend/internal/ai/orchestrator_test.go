@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -54,6 +55,35 @@ func TestOrchestratorSelfCorrectionAndStepLimit(t *testing.T) {
 		_, err := orch.Ask(context.Background(), "Show vendors")
 		if err == nil || !strings.Contains(err.Error(), "maximum execution steps") {
 			t.Fatalf("expected max steps error, got %v", err)
+		}
+	})
+}
+
+type failingLLM struct{}
+
+func (f *failingLLM) ChatTurn(_ context.Context, _ string, _ []ChatMessage, _ []ToolDefinition) (*LLMResponse, error) {
+	return nil, errors.New("upstream 503 service unavailable")
+}
+
+// TestAIProviderFailure covers case 14 from the InsightQL test specification.
+func TestAIProviderFailure(t *testing.T) {
+	validator := services.NewSQLValidator(500)
+	registry := NewToolRegistry(nil, validator, nil)
+
+	t.Run("14_ai_provider_error_handled_safely", func(t *testing.T) {
+		orch := NewOrchestrator(&failingLLM{}, registry, nil)
+		_, err := orch.Ask(context.Background(), "Show top 5 vendors")
+		if err == nil || !strings.Contains(err.Error(), "AI provider failed") {
+			t.Fatalf("expected AI provider failed error, got %v", err)
+		}
+	})
+
+	t.Run("14_missing_api_key_returns_clear_error", func(t *testing.T) {
+		if _, err := NewLLMClient("gemini", "gemini-3.5-flash-lite", "", ""); err == nil {
+			t.Fatal("expected error when GEMINI_API_KEY is empty")
+		}
+		if _, err := NewLLMClient("openai", "gpt-4o-mini", "", ""); err == nil {
+			t.Fatal("expected error when OPENAI_API_KEY is empty")
 		}
 	})
 }

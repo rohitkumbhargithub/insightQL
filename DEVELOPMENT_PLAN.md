@@ -30,5 +30,5 @@
 - [x] Multi-step comparison workflows, Agent Tool Trace & explanations
 
 ## Phase 6: Testing & Final Polish
-- [ ] Automated test suite covering all 14 security and functional test cases
-- [ ] Final documentation & deployment guide
+- [x] Automated test suite covering all 14 security and functional test cases
+- [x] Final documentation & deployment guide

@@ -1,77 +1,86 @@
 # InsightQL – Natural Language to SQL Analytics Dashboard
 
-InsightQL is an AI-powered Business Intelligence (BI) platform that converts plain-English business questions into **validated, read-only PostgreSQL queries**, executes them safely, and renders interactive tables and charts.
+InsightQL is an AI-powered Business Intelligence (BI) platform that converts plain-English business questions into **validated, read-only PostgreSQL queries**, executes them safely, and renders interactive tables and Chart.js visualizations.
 
 ## Tech Stack
-- **Frontend:** SolidJS, TypeScript, Tailwind CSS, Chart.js, Axios
-- **Backend:** Go (Golang), `pgx/v5`, pure-Go SQL AST validation
-- **Database:** PostgreSQL (`insightql_demo`)
-- **AI:** Gemini / OpenAI Function Calling (Tool Calling)
+- **Frontend:** SolidJS, TypeScript, Tailwind CSS v4, Chart.js, Axios
+- **Backend:** Go (Golang), `chi/v5`, `pgx/v5`, pure-Go PostgreSQL SQL Validator
+- **Database:** PostgreSQL (`insightql_demo` — 1,200 synthetic business records)
+- **AI:** Gemini (`gemini-3.5-flash-lite`) or OpenAI (`gpt-4o-mini`) via Function / Tool Calling
 
 ---
 
 ## Prerequisites
 - **Go** 1.22+ (`go version`)
 - **Node.js** 18+ (`node --version`)
-- **PostgreSQL** 15+ (local installation or Docker)
+- **PostgreSQL** 15+ (local installation or Docker Desktop)
 
 ---
 
-## Quick Start (Phase 1: Database & Go Backend)
+## Setup & Running Locally
 
-### 1. Start PostgreSQL & Create `insightql_demo`
-If you have Docker installed, you can start a local PostgreSQL instance with:
+### 1. Start PostgreSQL & Seed `insightql_demo`
+Using Docker (on port `5439`):
 ```powershell
-docker run --name insightql-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=insightql_demo -p 5432:5432 -d postgres:16
-```
-Or create the database in your local PostgreSQL installation:
-```sql
-CREATE DATABASE insightql_demo;
+docker run --name insightql-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=insightql_demo -p 5439:5432 -d postgres:16
+Get-Content database/schema.sql | docker exec -i insightql-pg psql -U postgres -d insightql_demo
+Get-Content database/seed.sql | docker exec -i insightql-pg psql -U postgres -d insightql_demo
 ```
 
-### 2. Load Schema & Synthetic Data (1,200+ records)
-Using `psql` (or via Docker `docker exec -i insightql-pg psql -U postgres -d insightql_demo`):
-```powershell
-psql -U postgres -d insightql_demo -f database/schema.sql
-psql -U postgres -d insightql_demo -f database/seed.sql
-```
-
-### 3. Configure Environment Variables
-Copy `backend/.env.example` to `backend/.env` and update your PostgreSQL credentials if needed:
+### 2. Configure `backend/.env`
+Copy `backend/.env.example` to `backend/.env`, match your PostgreSQL port/password, and add your `GEMINI_API_KEY` (or `OPENAI_API_KEY`):
 ```powershell
 Copy-Item backend/.env.example backend/.env
 ```
 
-### 4. Run the Go Backend
+### 3. Start the Go Backend (`http://localhost:8080`)
 ```powershell
 cd backend
 go mod tidy
 go run ./cmd/server
 ```
 
-### 5. Verify Phase 1 Endpoints
-- **Health Check:** `GET http://localhost:8080/health`
-- **Database Schema:** `GET http://localhost:8080/api/schema`
-- **Table Relationships:** `GET http://localhost:8080/api/schema/relationships`
+### 4. Start the SolidJS Frontend (`http://localhost:5173`)
+```powershell
+cd frontend
+npm install
+npm run dev
+```
 
 ---
 
-## Project Structure
-```text
-insightQL/
-├── backend/
-│   ├── cmd/server/main.go
-│   └── internal/
-│       ├── config/
-│       ├── database/
-│       ├── services/        (Phase 2+)
-│       ├── ai/              (Phase 3+)
-│       ├── handlers/        (Phase 1-2+)
-│       └── middleware/
-├── frontend/                (Phase 4+)
-├── database/
-│   ├── schema.sql
-│   └── seed.sql
-├── DEVELOPMENT_PLAN.md
-└── README.md
+## API Endpoints
+- `GET /health` — Backend & PostgreSQL status + active `database_name`
+- `POST /api/ai/query` — Agentic AI tool-calling pipeline (`inspect_schema`, `get_relationships`, `validate_sql`, `execute_query`)
+- `GET /api/schema` — Allowlisted table & column metadata
+- `GET /api/schema/relationships` — Foreign-key relationships
+- `POST /api/sql/validate` — Independent SQL AST/structural validation
+- `POST /api/sql/execute` — Read-only SQL execution + automatic Chart.js config
+- `GET /api/dashboard/summary` — KPIs, 6-month revenue trend, recent queries
+- `GET /api/query-history` — Query audit log
+- `GET /api/settings` — Active AI & query guardrail settings
+
+---
+
+## Security Architecture
+1. **Single `SELECT` / `WITH ... SELECT` Enforcement:** Blocks `INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `TRUNCATE`, and multi-statement injection.
+2. **Table & Column Allowlists:** Only `vendors`, `products`, `employees`, `purchase_orders`, and `sales_orders` are accessible; `query_history`, `pg_catalog`, and `information_schema` are blocked.
+3. **Unsafe Function Blocking & `LIMIT` Cap:** Blocks `pg_sleep`, `dblink`, `pg_read_file`, etc., and caps returned rows (`MAX_QUERY_ROWS=500`).
+4. **Dedicated Read-Only PostgreSQL Role:** `insightql_readonly` has `SELECT`-only grants on the 5 business tables.
+5. **Statement Timeout:** Queries run inside `context.WithTimeout` (`QUERY_TIMEOUT_MS=5000`).
+
+---
+
+## Running Automated Tests
+**Backend (all 14 security, AI orchestrator, config, schema & chart tests):**
+```powershell
+cd backend
+go vet ./...
+go test -v ./...
+```
+
+**Frontend (TypeScript check & Vite production bundle):**
+```powershell
+cd frontend
+npm run build
 ```
