@@ -4,12 +4,15 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
+	"sync"
 
 	"github.com/joho/godotenv"
 )
 
 // Config holds all runtime settings loaded from environment variables.
 type Config struct {
+	mu                  sync.RWMutex
 	Port                string
 	CorsOrigin          string
 	DatabaseURL         string
@@ -20,6 +23,44 @@ type Config struct {
 	AIModel             string
 	GeminiAPIKey        string
 	OpenAIAPIKey        string
+}
+
+// GetAISettings returns the current AI provider, model, and API keys safely.
+func (c *Config) GetAISettings() (provider, model, geminiKey, openAIKey string) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.AIProvider, c.AIModel, c.GeminiAPIKey, c.OpenAIAPIKey
+}
+
+// GetLimits returns the current query timeout and max rows safely.
+func (c *Config) GetLimits() (timeoutMs, maxRows int) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.QueryTimeoutMs, c.MaxQueryRows
+}
+
+// UpdateRuntime updates AI provider/model and query guardrails safely at runtime.
+func (c *Config) UpdateRuntime(provider, model string, timeoutMs, maxRows int) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if provider != "" {
+		p := strings.ToLower(strings.TrimSpace(provider))
+		if p != "gemini" && p != "openai" {
+			return fmt.Errorf("unsupported ai_provider %q (use 'gemini' or 'openai')", provider)
+		}
+		c.AIProvider = p
+	}
+	if strings.TrimSpace(model) != "" {
+		c.AIModel = strings.TrimSpace(model)
+	}
+	if timeoutMs > 0 && timeoutMs <= 30000 {
+		c.QueryTimeoutMs = timeoutMs
+	}
+	if maxRows > 0 && maxRows <= 5000 {
+		c.MaxQueryRows = maxRows
+	}
+	return nil
 }
 
 // Load reads .env (if present) and parses required/defaulted environment variables.

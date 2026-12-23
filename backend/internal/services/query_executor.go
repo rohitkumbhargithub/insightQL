@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -21,9 +22,26 @@ type QueryResult struct {
 
 // QueryExecutor runs validated read-only SQL queries against PostgreSQL.
 type QueryExecutor struct {
+	mu        sync.RWMutex
 	roPool    *pgxpool.Pool
 	validator *SQLValidator
 	timeout   time.Duration
+}
+
+// SetTimeoutMs updates the query statement timeout safely at runtime.
+func (e *QueryExecutor) SetTimeoutMs(timeoutMs int) {
+	if timeoutMs <= 0 {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.timeout = time.Duration(timeoutMs) * time.Millisecond
+}
+
+func (e *QueryExecutor) getTimeout() time.Duration {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.timeout
 }
 
 // NewQueryExecutor creates a QueryExecutor backed by the read-only pool.
@@ -45,7 +63,7 @@ func (e *QueryExecutor) Execute(ctx context.Context, rawSQL string) (*QueryResul
 		return nil, fmt.Errorf("SQL validation failed: %s", val.Errors[0])
 	}
 
-	execCtx, cancel := context.WithTimeout(ctx, e.timeout)
+	execCtx, cancel := context.WithTimeout(ctx, e.getTimeout())
 	defer cancel()
 
 	start := time.Now()

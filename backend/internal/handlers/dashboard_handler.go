@@ -46,3 +46,14 @@ func (h *DashboardHandler) GetHistory(w http.ResponseWriter, r *http.Request) {
 		"history": items,
 	})
 }
+
+// ClearHistory handles DELETE /api/query-history.
+func (h *DashboardHandler) ClearHistory(w http.ResponseWriter, r *http.Request) {
+	if err := h.history.Clear(r.Context()); err != nil {
+		utils.WriteError(w, http.StatusInternalServerError, "Failed to clear query history")
+		return
+	}
+	utils.WriteJSON(w, http.StatusOK, map[string]string{
+		"status": "cleared",
+	})
+}

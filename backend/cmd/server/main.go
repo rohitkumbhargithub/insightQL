@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -77,13 +78,45 @@ func main() {
 		api.Post("/sql/execute", sqlHandler.Execute)
 		api.Get("/dashboard/summary", dashboardHandler.GetSummary)
 		api.Get("/query-history", dashboardHandler.GetHistory)
+		api.Delete("/query-history", dashboardHandler.ClearHistory)
 		api.Get("/settings", func(w http.ResponseWriter, req *http.Request) {
 			dbName, _ := pools.GetDatabaseName(req.Context())
+			provider, model, _, _ := cfg.GetAISettings()
+			timeoutMs, maxRows := cfg.GetLimits()
 			utils.WriteJSON(w, http.StatusOK, map[string]any{
-				"ai_provider":      cfg.AIProvider,
-				"ai_model":         cfg.AIModel,
-				"query_timeout_ms": cfg.QueryTimeoutMs,
-				"max_query_rows":   cfg.MaxQueryRows,
+				"ai_provider":      provider,
+				"ai_model":         model,
+				"query_timeout_ms": timeoutMs,
+				"max_query_rows":   maxRows,
+				"database_name":    dbName,
+			})
+		})
+		api.Put("/settings", func(w http.ResponseWriter, req *http.Request) {
+			var body struct {
+				AIProvider     string `json:"ai_provider"`
+				AIModel        string `json:"ai_model"`
+				QueryTimeoutMs int    `json:"query_timeout_ms"`
+				MaxQueryRows   int    `json:"max_query_rows"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+				utils.WriteError(w, http.StatusBadRequest, "Invalid JSON request body")
+				return
+			}
+			if err := cfg.UpdateRuntime(body.AIProvider, body.AIModel, body.QueryTimeoutMs, body.MaxQueryRows); err != nil {
+				utils.WriteError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			timeoutMs, maxRows := cfg.GetLimits()
+			sqlValidator.SetMaxRows(maxRows)
+			queryExecutor.SetTimeoutMs(timeoutMs)
+
+			dbName, _ := pools.GetDatabaseName(req.Context())
+			provider, model, _, _ := cfg.GetAISettings()
+			utils.WriteJSON(w, http.StatusOK, map[string]any{
+				"ai_provider":      provider,
+				"ai_model":         model,
+				"query_timeout_ms": timeoutMs,
+				"max_query_rows":   maxRows,
 				"database_name":    dbName,
 			})
 		})

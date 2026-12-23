@@ -19,7 +19,19 @@ InsightQL is an AI-powered Business Intelligence (BI) platform that converts pla
 
 ## Setup & Running Locally
 
-### 1. Start PostgreSQL & Seed `insightql_demo`
+### Option A: One-Command Startup with Docker Compose
+1. Ensure [backend/.env](file:///c:/Rohit/insightQL/backend/.env) exists (copy from `backend/.env.example`) and has your `GEMINI_API_KEY` or `OPENAI_API_KEY`.
+2. Start PostgreSQL (auto-seeded with `schema.sql` & `seed.sql`), the Go backend, and the SolidJS frontend:
+   ```powershell
+   docker compose up --build
+   ```
+3. Open **http://localhost:5173** in your browser.
+
+---
+
+### Option B: Run Services Individually
+
+#### 1. Start PostgreSQL & Seed `insightql_demo`
 Using Docker (on port `5439`):
 ```powershell
 docker run --name insightql-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=insightql_demo -p 5439:5432 -d postgres:16

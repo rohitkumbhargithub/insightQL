@@ -293,10 +293,32 @@ export default function AIQueryWorkspace(props: AIQueryWorkspaceProps) {
         </Show>
       </section>
 
-      {/* Auto-Generated Chart */}
-      <Show when={chartConfig().type !== 'none' && chartConfig().labels?.length}>
-        <section class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
-          <AutoChart config={chartConfig()} heightClass="h-80" />
+      {/* Auto-Generated Chart with Type Switcher */}
+      <Show when={chartConfig().labels?.length}>
+        <section class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-semibold text-slate-800">Visualization</h3>
+            <div class="flex items-center gap-1.5 text-xs">
+              <For each={['bar', 'line', 'doughnut', 'none'] as const}>
+                {(t) => (
+                  <button
+                    type="button"
+                    onClick={() => setChartConfig((prev) => ({ ...prev, type: t }))}
+                    class={`px-2.5 py-1 rounded-lg capitalize font-medium transition cursor-pointer ${
+                      chartConfig().type === t
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {t === 'none' ? 'Hide' : t}
+                  </button>
+                )}
+              </For>
+            </div>
+          </div>
+          <Show when={chartConfig().type !== 'none'}>
+            <AutoChart config={chartConfig()} heightClass="h-80" />
+          </Show>
         </section>
       </Show>
 

@@ -61,7 +61,21 @@ export async function fetchQueryHistory(limit = 50): Promise<QueryHistoryItem[]>
   return data.history;
 }
 
+export async function clearQueryHistory(): Promise<void> {
+  await apiClient.delete('/api/query-history');
+}
+
 export async function fetchSettings(): Promise<SettingsInfo> {
   const { data } = await apiClient.get<SettingsInfo>('/api/settings');
+  return data;
+}
+
+export async function updateSettings(payload: {
+  ai_provider: string;
+  ai_model: string;
+  query_timeout_ms: number;
+  max_query_rows: number;
+}): Promise<SettingsInfo> {
+  const { data } = await apiClient.put<SettingsInfo>('/api/settings', payload);
   return data;
 }

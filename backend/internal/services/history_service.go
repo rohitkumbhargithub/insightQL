@@ -54,6 +54,12 @@ func (s *HistoryService) Record(ctx context.Context, question, sql, status strin
 	_, _ = s.appPool.Exec(ctx, query, question, sql, status, execMs, rowCount, errMsg)
 }
 
+// Clear deletes all records from query_history.
+func (s *HistoryService) Clear(ctx context.Context) error {
+	_, err := s.appPool.Exec(ctx, "TRUNCATE TABLE query_history RESTART IDENTITY")
+	return err
+}
+
 // List returns the most recent query history items.
 func (s *HistoryService) List(ctx context.Context, limit int) ([]QueryHistoryItem, error) {
 	if limit <= 0 || limit > 100 {

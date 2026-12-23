@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -17,8 +18,25 @@ type ValidationResult struct {
 
 // SQLValidator validates SQL queries against strict read-only allowlists.
 type SQLValidator struct {
+	mu            sync.RWMutex
 	allowedTables map[string]map[string]bool
 	maxRows       int
+}
+
+// SetMaxRows updates the maximum row limit safely at runtime.
+func (v *SQLValidator) SetMaxRows(maxRows int) {
+	if maxRows <= 0 {
+		return
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.maxRows = maxRows
+}
+
+func (v *SQLValidator) getMaxRows() int {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.maxRows
 }
 
 // NewSQLValidator creates a validator with the allowed business tables, columns, and max row limit.
@@ -165,7 +183,7 @@ func (v *SQLValidator) Validate(rawSQL string) ValidationResult {
 	}
 
 	// Enforce or cap top-level LIMIT.
-	normalized := enforceRowLimit(tokens, trimmed, v.maxRows)
+	normalized := enforceRowLimit(tokens, trimmed, v.getMaxRows())
 
 	return ValidationResult{
 		Valid:         true,

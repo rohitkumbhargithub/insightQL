@@ -38,7 +38,8 @@ func (h *AIHandler) Query(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	llmClient, err := ai.NewLLMClient(h.cfg.AIProvider, h.cfg.AIModel, h.cfg.GeminiAPIKey, h.cfg.OpenAIAPIKey)
+	provider, model, geminiKey, openAIKey := h.cfg.GetAISettings()
+	llmClient, err := ai.NewLLMClient(provider, model, geminiKey, openAIKey)
 	if err != nil {
 		utils.WriteError(w, http.StatusServiceUnavailable, err.Error())
 		return

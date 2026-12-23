@@ -1,5 +1,5 @@
 import { createSignal, For, onMount, Show } from 'solid-js';
-import { fetchQueryHistory } from '../services/api';
+import { clearQueryHistory, fetchQueryHistory } from '../services/api';
 import type { QueryHistoryItem } from '../types/analytics';
 
 interface QueryHistoryProps {
@@ -28,6 +28,15 @@ export default function QueryHistory(props: QueryHistoryProps) {
     void loadHistory();
   });
 
+  const handleClear = async () => {
+    try {
+      await clearQueryHistory();
+      setItems([]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to clear query history');
+    }
+  };
+
   return (
     <div class="space-y-6">
       <header class="flex items-center justify-between">
@@ -35,13 +44,24 @@ export default function QueryHistory(props: QueryHistoryProps) {
           <h2 class="text-2xl font-bold text-slate-900">Query History</h2>
           <p class="text-sm text-slate-500 mt-1">Audit log of all AI-generated and manual SQL queries</p>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadHistory()}
-          class="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700 transition cursor-pointer"
-        >
-          Refresh
-        </button>
+        <div class="flex items-center gap-2">
+          <Show when={items().length > 0}>
+            <button
+              type="button"
+              onClick={() => void handleClear()}
+              class="px-4 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-sm font-medium text-rose-700 transition cursor-pointer"
+            >
+              Clear History
+            </button>
+          </Show>
+          <button
+            type="button"
+            onClick={() => void loadHistory()}
+            class="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700 transition cursor-pointer"
+          >
+            Refresh
+          </button>
+        </div>
       </header>
 
       <Show when={error()}>
