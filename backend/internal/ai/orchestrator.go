@@ -24,17 +24,18 @@ type AgentStep struct {
 
 // OrchestratorResponse is the complete structured output returned to the frontend.
 type OrchestratorResponse struct {
-	Question         string                    `json:"question"`
-	SQL              string                    `json:"sql"`
-	ValidationStatus string                    `json:"validation_status"`
-	Columns          []string                  `json:"columns"`
-	Rows             []map[string]any          `json:"rows"`
-	RowCount         int                       `json:"row_count"`
-	ExecutionTimeMs  int64                     `json:"execution_time_ms"`
-	ChartConfig      services.ChartConfig      `json:"chart_config"`
-	Explanation      string                    `json:"explanation"`
-	AgentTrace       []AgentStep               `json:"agent_trace"`
+	Question         string                     `json:"question"`
+	SQL              string                     `json:"sql"`
+	ValidationStatus string                     `json:"validation_status"`
+	Columns          []string                   `json:"columns"`
+	Rows             []map[string]any           `json:"rows"`
+	RowCount         int                        `json:"row_count"`
+	ExecutionTimeMs  int64                      `json:"execution_time_ms"`
+	ChartConfig      services.ChartConfig       `json:"chart_config"`
+	Explanation      string                     `json:"explanation"`
+	AgentTrace       []AgentStep                `json:"agent_trace"`
 	ValidationResult *services.ValidationResult `json:"validation_result,omitempty"`
+	DemoFallback     bool                       `json:"demo_fallback,omitempty"`
 }
 
 // Orchestrator coordinates the LLM tool-calling loop with step & retry guardrails.
@@ -57,15 +58,33 @@ func NewOrchestrator(llm LLMClient, tools *ToolRegistry, history *services.Histo
 	}
 }
 
+// StepCallback is invoked whenever an agentic tool step completes.
+type StepCallback func(step AgentStep)
+
 // Ask runs the agentic tool-calling workflow for a natural-language question.
 func (o *Orchestrator) Ask(ctx context.Context, question string) (*OrchestratorResponse, error) {
+	return o.AskForUser(ctx, 0, question, "", "", nil)
+}
+
+// AskForUser runs the agentic workflow scoped to a userID, with optional follow-up context and step streaming.
+func (o *Orchestrator) AskForUser(ctx context.Context, userID int, question, prevQuestion, prevSQL string, onStep StepCallback) (*OrchestratorResponse, error) {
 	trimmedQ := strings.TrimSpace(question)
 	if trimmedQ == "" {
 		return nil, fmt.Errorf("question cannot be empty")
 	}
 
+	userPrompt := trimmedQ
+	if strings.TrimSpace(prevSQL) != "" {
+		userPrompt = fmt.Sprintf(
+			"FOLLOW-UP REFINEMENT REQUEST.\nPrevious Question: %s\nPrevious SQL: %s\n\nModify or refine the previous SQL query to answer this follow-up request: %s",
+			strings.TrimSpace(prevQuestion),
+			strings.TrimSpace(prevSQL),
+			trimmedQ,
+		)
+	}
+
 	messages := []ChatMessage{
-		{Role: "user", Content: trimmedQ},
+		{Role: "user", Content: userPrompt},
 	}
 
 	var trace []AgentStep
@@ -80,7 +99,7 @@ func (o *Orchestrator) Ask(ctx context.Context, question string) (*OrchestratorR
 	for turn := 0; turn < o.maxSteps; turn++ {
 		llmResp, err := o.llm.ChatTurn(ctx, SystemPrompt, messages, toolDefs)
 		if err != nil {
-			o.recordHistory(ctx, trimmedQ, lastSQL, "error", 0, 0, err.Error())
+			o.recordHistory(ctx, userID, trimmedQ, lastSQL, "error", 0, 0, err.Error())
 			return nil, fmt.Errorf("AI provider failed: %w", err)
 		}
 
@@ -97,12 +116,12 @@ func (o *Orchestrator) Ask(ctx context.Context, question string) (*OrchestratorR
 
 			if lastResult == nil {
 				errMsg := "AI agent finished without executing a validated SQL query"
-				o.recordHistory(ctx, trimmedQ, lastSQL, "error", 0, 0, errMsg)
+				o.recordHistory(ctx, userID, trimmedQ, lastSQL, "error", 0, 0, errMsg)
 				return nil, fmt.Errorf("%s", errMsg)
 			}
 
 			chartCfg := services.GenerateChartConfig(lastResult.Columns, lastResult.Rows, chartHint)
-			o.recordHistory(ctx, trimmedQ, lastResult.SQL, "success", int(lastResult.ExecutionTimeMs), lastResult.RowCount, "")
+			o.recordHistory(ctx, userID, trimmedQ, lastResult.SQL, "success", int(lastResult.ExecutionTimeMs), lastResult.RowCount, "")
 
 			return &OrchestratorResponse{
 				Question:         trimmedQ,
@@ -128,12 +147,16 @@ func (o *Orchestrator) Ask(ctx context.Context, question string) (*OrchestratorR
 			if !outcome.Success {
 				status = "failed"
 			}
-			trace = append(trace, AgentStep{
+			step := AgentStep{
 				Step:    stepCounter,
 				Tool:    tc.Name,
 				Status:  status,
 				Summary: outcome.SummaryMessage,
-			})
+			}
+			trace = append(trace, step)
+			if onStep != nil {
+				onStep(step)
+			}
 
 			if outcome.Validation != nil {
 				lastValidation = outcome.Validation
@@ -161,20 +184,20 @@ func (o *Orchestrator) Ask(ctx context.Context, question string) (*OrchestratorR
 				if lastValidation != nil && len(lastValidation.Errors) > 0 {
 					errMsg = lastValidation.Errors[0]
 				}
-				o.recordHistory(ctx, trimmedQ, lastSQL, "blocked", 0, 0, errMsg)
+				o.recordHistory(ctx, userID, trimmedQ, lastSQL, "blocked", 0, 0, errMsg)
 				return nil, fmt.Errorf("%s", errMsg)
 			}
 		}
 	}
 
 	errMsg := fmt.Sprintf("AI agent exceeded maximum execution steps (%d)", o.maxSteps)
-	o.recordHistory(ctx, trimmedQ, lastSQL, "error", 0, 0, errMsg)
+	o.recordHistory(ctx, userID, trimmedQ, lastSQL, "error", 0, 0, errMsg)
 	return nil, fmt.Errorf("%s", errMsg)
 }
 
-func (o *Orchestrator) recordHistory(ctx context.Context, q, sql, status string, execMs, rowCount int, errMsg string) {
+func (o *Orchestrator) recordHistory(ctx context.Context, userID int, q, sql, status string, execMs, rowCount int, errMsg string) {
 	if o.history != nil {
-		o.history.Record(ctx, q, sql, status, execMs, rowCount, errMsg)
+		o.history.Record(ctx, userID, q, sql, status, execMs, rowCount, errMsg)
 	}
 }
 

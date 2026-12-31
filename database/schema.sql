@@ -44,17 +44,38 @@ CREATE TABLE IF NOT EXISTS sales_orders (
 );
 
 -- ============================================================
--- 2. Internal Application Table (Excluded from AI Allowlist)
+-- 2. Internal Application Tables (Excluded from AI Allowlist)
 -- ============================================================
+
+CREATE TABLE IF NOT EXISTS users (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(120) NOT NULL,
+    email VARCHAR(180) NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    role VARCHAR(30) NOT NULL DEFAULT 'analyst',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 
 CREATE TABLE IF NOT EXISTS query_history (
     id SERIAL PRIMARY KEY,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
     question TEXT,
     generated_sql TEXT NOT NULL,
     status VARCHAR(30) NOT NULL,
     execution_time_ms INTEGER NOT NULL DEFAULT 0,
     row_count INTEGER NOT NULL DEFAULT 0,
     error_message TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS pinned_charts (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title VARCHAR(180) NOT NULL,
+    question TEXT,
+    sql_query TEXT NOT NULL,
+    chart_type VARCHAR(30) NOT NULL DEFAULT 'bar',
+    chart_hint VARCHAR(30),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

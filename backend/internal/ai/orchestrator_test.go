@@ -87,3 +87,13 @@ func TestAIProviderFailure(t *testing.T) {
 		}
 	})
 }
+
+func TestDemoFallbackMatching(t *testing.T) {
+	if !IsQuotaOrMissingKeyError(errors.New("Gemini API error (429): RESOURCE_EXHAUSTED")) {
+		t.Fatal("expected 429 error to trigger demo fallback")
+	}
+	tpl := matchDemoTemplate("Which region generated the highest revenue?")
+	if tpl.chartHint != "doughnut" {
+		t.Fatalf("expected doughnut hint for region query, got %s", tpl.chartHint)
+	}
+}

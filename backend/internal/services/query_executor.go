@@ -2,8 +2,10 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"time"
 
@@ -103,6 +105,82 @@ func (e *QueryExecutor) Execute(ctx context.Context, rawSQL string) (*QueryResul
 		RowCount:        len(results),
 		ExecutionTimeMs: elapsed,
 	}, nil
+}
+
+// ExplainResult summarizes PostgreSQL's EXPLAIN (FORMAT JSON) output.
+type ExplainResult struct {
+	SQL         string   `json:"sql"`
+	TotalCost   float64  `json:"total_cost"`
+	PlanRows    float64  `json:"plan_rows"`
+	NodeTypes   []string `json:"node_types"`
+	IndexesUsed []string `json:"indexes_used"`
+	RawPlan     any      `json:"raw_plan"`
+}
+
+// Explain validates rawSQL and runs EXPLAIN (FORMAT JSON) on the read-only pool.
+func (e *QueryExecutor) Explain(ctx context.Context, rawSQL string) (*ExplainResult, error) {
+	val := e.validator.Validate(rawSQL)
+	if !val.Valid {
+		return nil, fmt.Errorf("SQL validation failed: %s", val.Errors[0])
+	}
+
+	execCtx, cancel := context.WithTimeout(ctx, e.getTimeout())
+	defer cancel()
+
+	var planJSON string
+	if err := e.roPool.QueryRow(execCtx, "EXPLAIN (FORMAT JSON) "+val.NormalizedSQL).Scan(&planJSON); err != nil {
+		return nil, fmt.Errorf("EXPLAIN failed: %w", err)
+	}
+
+	var parsed []map[string]any
+	if err := json.Unmarshal([]byte(planJSON), &parsed); err != nil || len(parsed) == 0 {
+		return nil, fmt.Errorf("failed to parse EXPLAIN output")
+	}
+
+	rootPlan, _ := parsed[0]["Plan"].(map[string]any)
+	totalCost, _ := rootPlan["Total Cost"].(float64)
+	planRows, _ := rootPlan["Plan Rows"].(float64)
+
+	nodeSet := make(map[string]bool)
+	indexSet := make(map[string]bool)
+	collectPlanNodes(rootPlan, nodeSet, indexSet)
+
+	nodes := make([]string, 0, len(nodeSet))
+	for k := range nodeSet {
+		nodes = append(nodes, k)
+	}
+	indexes := make([]string, 0, len(indexSet))
+	for k := range indexSet {
+		indexes = append(indexes, k)
+	}
+
+	return &ExplainResult{
+		SQL:         val.NormalizedSQL,
+		TotalCost:   math.Round(totalCost*100) / 100,
+		PlanRows:    planRows,
+		NodeTypes:   nodes,
+		IndexesUsed: indexes,
+		RawPlan:     rootPlan,
+	}, nil
+}
+
+func collectPlanNodes(node map[string]any, nodeSet, indexSet map[string]bool) {
+	if node == nil {
+		return
+	}
+	if nt, ok := node["Node Type"].(string); ok && nt != "" {
+		nodeSet[nt] = true
+	}
+	if idx, ok := node["Index Name"].(string); ok && strings.TrimSpace(idx) != "" {
+		indexSet[idx] = true
+	}
+	if plans, ok := node["Plans"].([]any); ok {
+		for _, p := range plans {
+			if child, ok := p.(map[string]any); ok {
+				collectPlanNodes(child, nodeSet, indexSet)
+			}
+		}
+	}
 }
 
 func normalizePGValue(val any) any {

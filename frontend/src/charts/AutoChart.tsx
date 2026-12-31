@@ -7,6 +7,7 @@ Chart.register(...registerables);
 interface AutoChartProps {
   config: ChartConfig;
   heightClass?: string;
+  showDownload?: boolean;
 }
 
 const PALETTE = [
@@ -93,10 +94,32 @@ export default function AutoChart(props: AutoChartProps) {
     }
   });
 
+  const downloadPNG = () => {
+    if (!canvasRef) return;
+    const url = canvasRef.toDataURL('image/png');
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'insightql-chart.png';
+    link.click();
+  };
+
   return (
     <Show when={props.config && props.config.type !== 'none' && props.config.labels?.length}>
-      <div class={`w-full ${props.heightClass || 'h-72'}`}>
-        <canvas ref={canvasRef} />
+      <div class="space-y-2">
+        <div class={`w-full ${props.heightClass || 'h-72'}`}>
+          <canvas ref={canvasRef} />
+        </div>
+        <Show when={props.showDownload}>
+          <div class="flex justify-end">
+            <button
+              type="button"
+              onClick={downloadPNG}
+              class="px-3 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600 transition cursor-pointer"
+            >
+              Download PNG
+            </button>
+          </div>
+        </Show>
       </div>
     </Show>
   );

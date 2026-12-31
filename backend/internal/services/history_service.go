@@ -45,23 +45,27 @@ func NewHistoryService(appPool *pgxpool.Pool) *HistoryService {
 	return &HistoryService{appPool: appPool}
 }
 
-// Record inserts a query execution record into query_history.
-func (s *HistoryService) Record(ctx context.Context, question, sql, status string, execMs, rowCount int, errMsg string) {
+// Record inserts a query execution record into query_history scoped to userID (nullable if 0).
+func (s *HistoryService) Record(ctx context.Context, userID int, question, sql, status string, execMs, rowCount int, errMsg string) {
+	var uid any
+	if userID > 0 {
+		uid = userID
+	}
 	query := `
-		INSERT INTO query_history (question, generated_sql, status, execution_time_ms, row_count, error_message)
-		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''))
+		INSERT INTO query_history (user_id, question, generated_sql, status, execution_time_ms, row_count, error_message)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''))
 	`
-	_, _ = s.appPool.Exec(ctx, query, question, sql, status, execMs, rowCount, errMsg)
+	_, _ = s.appPool.Exec(ctx, query, uid, question, sql, status, execMs, rowCount, errMsg)
 }
 
-// Clear deletes all records from query_history.
-func (s *HistoryService) Clear(ctx context.Context) error {
-	_, err := s.appPool.Exec(ctx, "TRUNCATE TABLE query_history RESTART IDENTITY")
+// Clear deletes query_history records for the given user.
+func (s *HistoryService) Clear(ctx context.Context, userID int) error {
+	_, err := s.appPool.Exec(ctx, "DELETE FROM query_history WHERE user_id = $1", userID)
 	return err
 }
 
-// List returns the most recent query history items.
-func (s *HistoryService) List(ctx context.Context, limit int) ([]QueryHistoryItem, error) {
+// List returns the most recent query history items for a user.
+func (s *HistoryService) List(ctx context.Context, userID, limit int) ([]QueryHistoryItem, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
@@ -69,10 +73,11 @@ func (s *HistoryService) List(ctx context.Context, limit int) ([]QueryHistoryIte
 	query := `
 		SELECT id, COALESCE(question, ''), generated_sql, status, execution_time_ms, row_count, COALESCE(error_message, ''), created_at
 		FROM query_history
+		WHERE user_id = $1
 		ORDER BY created_at DESC
-		LIMIT $1
+		LIMIT $2
 	`
-	rows, err := s.appPool.Query(ctx, query, limit)
+	rows, err := s.appPool.Query(ctx, query, userID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -98,8 +103,8 @@ func (s *HistoryService) List(ctx context.Context, limit int) ([]QueryHistoryIte
 	return items, rows.Err()
 }
 
-// GetDashboardSummary computes KPIs, 6-month revenue trend, and recent queries.
-func (s *HistoryService) GetDashboardSummary(ctx context.Context) (*DashboardSummary, error) {
+// GetDashboardSummary computes KPIs, 6-month revenue trend, and recent queries for a user.
+func (s *HistoryService) GetDashboardSummary(ctx context.Context, userID int) (*DashboardSummary, error) {
 	summary := &DashboardSummary{
 		MonthlyRevenue: []MonthlyRevenuePoint{},
 		RecentQueries:  []QueryHistoryItem{},
@@ -147,7 +152,7 @@ func (s *HistoryService) GetDashboardSummary(ctx context.Context) (*DashboardSum
 		return nil, err
 	}
 
-	recent, err := s.List(ctx, 5)
+	recent, err := s.List(ctx, userID, 5)
 	if err == nil {
 		summary.RecentQueries = recent
 	}

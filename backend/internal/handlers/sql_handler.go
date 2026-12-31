@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"insightql/backend/internal/middleware"
 	"insightql/backend/internal/services"
 	"insightql/backend/internal/utils"
 )
@@ -53,10 +54,11 @@ func (h *SQLHandler) Execute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	userID := middleware.GetUserID(r.Context())
 	validation := h.validator.Validate(req.SQL)
 	if !validation.Valid {
 		errMsg := validation.Errors[0]
-		h.history.Record(r.Context(), req.Question, req.SQL, "blocked", 0, 0, errMsg)
+		h.history.Record(r.Context(), userID, req.Question, req.SQL, "blocked", 0, 0, errMsg)
 		utils.WriteJSON(w, http.StatusBadRequest, map[string]any{
 			"error":      errMsg,
 			"validation": validation,
@@ -66,12 +68,12 @@ func (h *SQLHandler) Execute(w http.ResponseWriter, r *http.Request) {
 
 	result, err := h.executor.Execute(r.Context(), validation.NormalizedSQL)
 	if err != nil {
-		h.history.Record(r.Context(), req.Question, validation.NormalizedSQL, "error", 0, 0, err.Error())
+		h.history.Record(r.Context(), userID, req.Question, validation.NormalizedSQL, "error", 0, 0, err.Error())
 		utils.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	h.history.Record(r.Context(), req.Question, result.SQL, "success", int(result.ExecutionTimeMs), result.RowCount, "")
+	h.history.Record(r.Context(), userID, req.Question, result.SQL, "success", int(result.ExecutionTimeMs), result.RowCount, "")
 	chartCfg := services.GenerateChartConfig(result.Columns, result.Rows, "")
 	utils.WriteJSON(w, http.StatusOK, map[string]any{
 		"sql":               result.SQL,
@@ -81,4 +83,20 @@ func (h *SQLHandler) Execute(w http.ResponseWriter, r *http.Request) {
 		"execution_time_ms": result.ExecutionTimeMs,
 		"chart_config":      chartCfg,
 	})
+}
+
+// Explain handles POST /api/sql/explain.
+func (h *SQLHandler) Explain(w http.ResponseWriter, r *http.Request) {
+	var req sqlRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		utils.WriteError(w, http.StatusBadRequest, "Invalid JSON request body")
+		return
+	}
+
+	plan, err := h.executor.Explain(r.Context(), req.SQL)
+	if err != nil {
+		utils.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	utils.WriteJSON(w, http.StatusOK, plan)
 }

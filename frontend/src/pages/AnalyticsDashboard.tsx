@@ -1,7 +1,7 @@
 import { createSignal, For, onMount, Show } from 'solid-js';
 import AutoChart from '../charts/AutoChart';
-import { fetchDashboardSummary } from '../services/api';
-import type { ChartConfig, DashboardSummary } from '../types/analytics';
+import { deletePinnedChart, fetchDashboardSummary, fetchPinnedCharts } from '../services/api';
+import type { ChartConfig, DashboardSummary, PinnedChartLive } from '../types/analytics';
 
 interface AnalyticsDashboardProps {
   onAskQuestion: (question: string) => void;
@@ -9,6 +9,7 @@ interface AnalyticsDashboardProps {
 
 export default function AnalyticsDashboard(props: AnalyticsDashboardProps) {
   const [summary, setSummary] = createSignal<DashboardSummary | null>(null);
+  const [pinnedCharts, setPinnedCharts] = createSignal<PinnedChartLive[]>([]);
   const [quickQuestion, setQuickQuestion] = createSignal('');
   const [loading, setLoading] = createSignal(true);
   const [error, setError] = createSignal<string | null>(null);
@@ -17,12 +18,22 @@ export default function AnalyticsDashboard(props: AnalyticsDashboardProps) {
     setLoading(true);
     setError(null);
     try {
-      const data = await fetchDashboardSummary();
+      const [data, pinned] = await Promise.all([fetchDashboardSummary(), fetchPinnedCharts()]);
       setSummary(data);
+      setPinnedCharts(pinned);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load dashboard metrics');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleUnpin = async (id: number) => {
+    try {
+      await deletePinnedChart(id);
+      setPinnedCharts((prev) => prev.filter((c) => c.id !== id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to unpin chart');
     }
   };
 
@@ -174,6 +185,44 @@ export default function AnalyticsDashboard(props: AnalyticsDashboardProps) {
                 </Show>
               </div>
             </section>
+
+            {/* Pinned AI Charts */}
+            <Show when={pinnedCharts().length > 0}>
+              <section class="space-y-3">
+                <h3 class="text-base font-semibold text-slate-800">Pinned AI Charts (Live Data)</h3>
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                  <For each={pinnedCharts()}>
+                    {(pc) => (
+                      <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3">
+                        <div class="flex items-start justify-between gap-2">
+                          <div>
+                            <h4 class="text-sm font-semibold text-slate-800">{pc.title}</h4>
+                            <p class="text-xs text-slate-400">{pc.execution_time_ms}ms</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleUnpin(pc.id)}
+                            class="px-2.5 py-1 rounded-lg text-xs text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                          >
+                            Unpin
+                          </button>
+                        </div>
+                        <Show
+                          when={!pc.error && pc.chart_config.type !== 'none'}
+                          fallback={
+                            <p class="text-xs text-rose-600 py-6 text-center">
+                              {pc.error || 'No chartable data returned'}
+                            </p>
+                          }
+                        >
+                          <AutoChart config={pc.chart_config} heightClass="h-64" />
+                        </Show>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </section>
+            </Show>
           </>
         )}
       </Show>

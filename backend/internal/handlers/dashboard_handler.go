@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"insightql/backend/internal/middleware"
 	"insightql/backend/internal/services"
 	"insightql/backend/internal/utils"
 )
@@ -20,7 +21,8 @@ func NewDashboardHandler(history *services.HistoryService) *DashboardHandler {
 
 // GetSummary handles GET /api/dashboard/summary.
 func (h *DashboardHandler) GetSummary(w http.ResponseWriter, r *http.Request) {
-	summary, err := h.history.GetDashboardSummary(r.Context())
+	userID := middleware.GetUserID(r.Context())
+	summary, err := h.history.GetDashboardSummary(r.Context(), userID)
 	if err != nil {
 		utils.WriteError(w, http.StatusInternalServerError, "Failed to load dashboard summary")
 		return
@@ -30,6 +32,7 @@ func (h *DashboardHandler) GetSummary(w http.ResponseWriter, r *http.Request) {
 
 // GetHistory handles GET /api/query-history.
 func (h *DashboardHandler) GetHistory(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.GetUserID(r.Context())
 	limit := 50
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
@@ -37,7 +40,7 @@ func (h *DashboardHandler) GetHistory(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	items, err := h.history.List(r.Context(), limit)
+	items, err := h.history.List(r.Context(), userID, limit)
 	if err != nil {
 		utils.WriteError(w, http.StatusInternalServerError, "Failed to load query history")
 		return
@@ -49,7 +52,8 @@ func (h *DashboardHandler) GetHistory(w http.ResponseWriter, r *http.Request) {
 
 // ClearHistory handles DELETE /api/query-history.
 func (h *DashboardHandler) ClearHistory(w http.ResponseWriter, r *http.Request) {
-	if err := h.history.Clear(r.Context()); err != nil {
+	userID := middleware.GetUserID(r.Context())
+	if err := h.history.Clear(r.Context(), userID); err != nil {
 		utils.WriteError(w, http.StatusInternalServerError, "Failed to clear query history")
 		return
 	}

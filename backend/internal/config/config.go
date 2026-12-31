@@ -15,6 +15,7 @@ type Config struct {
 	mu                  sync.RWMutex
 	Port                string
 	CorsOrigin          string
+	JWTSecret           string
 	DatabaseURL         string
 	ReadOnlyDatabaseURL string
 	QueryTimeoutMs      int
@@ -71,6 +72,7 @@ func Load() (*Config, error) {
 	cfg := &Config{
 		Port:                getEnv("PORT", "8080"),
 		CorsOrigin:          getEnv("CORS_ORIGIN", "http://localhost:5173"),
+		JWTSecret:           getEnv("JWT_SECRET", "insightql_dev_secret_change_me"),
 		DatabaseURL:         os.Getenv("DATABASE_URL"),
 		ReadOnlyDatabaseURL: os.Getenv("READONLY_DATABASE_URL"),
 		QueryTimeoutMs:      getEnvInt("QUERY_TIMEOUT_MS", 5000),

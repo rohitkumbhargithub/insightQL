@@ -36,6 +36,16 @@ export interface AIQueryResponse {
   explanation: string;
   agent_trace: AgentStep[];
   validation_result?: ValidationResult;
+  demo_fallback?: boolean;
+}
+
+export interface ExplainResult {
+  sql: string;
+  total_cost: number;
+  plan_rows: number;
+  node_types: string[];
+  indexes_used: string[];
+  raw_plan?: unknown;
 }
 
 export interface SQLExecuteResponse {
@@ -78,4 +88,29 @@ export interface SettingsInfo {
   query_timeout_ms: number;
   max_query_rows: number;
   database_name: string;
+}
+
+export interface User {
+  id: number;
+  name: string;
+  email: string;
+  role: string;
+  created_at: string;
+}
+
+export interface AuthResponse {
+  user: User;
+  token: string;
+}
+
+export interface PinnedChartLive {
+  id: number;
+  title: string;
+  question: string;
+  sql_query: string;
+  chart_type: 'bar' | 'line' | 'doughnut';
+  chart_config: ChartConfig;
+  execution_time_ms: number;
+  error?: string;
+  created_at: string;
 }
