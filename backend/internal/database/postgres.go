@@ -3,13 +3,15 @@ package database
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// DBPools holds separate connection pools for application metadata and read-only analytics.
+// DBPools holds separate connection pools for application metadata and target analytics queries.
 type DBPools struct {
+	mu           sync.RWMutex
 	AppPool      *pgxpool.Pool
 	ReadOnlyPool *pgxpool.Pool
 }
@@ -57,6 +59,31 @@ func connectPool(ctx context.Context, connString string, maxConns int32) (*pgxpo
 	return pool, nil
 }
 
+// GetTargetPool returns the active analytics/target pool safely.
+func (d *DBPools) GetTargetPool() *pgxpool.Pool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.ReadOnlyPool
+}
+
+// SwapTargetPool connects to newURL, verifies it with Ping, and swaps ReadOnlyPool safely.
+func (d *DBPools) SwapTargetPool(ctx context.Context, newURL string) (*pgxpool.Pool, error) {
+	newPool, err := connectPool(ctx, newURL, 15)
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to target database: %w", err)
+	}
+
+	d.mu.Lock()
+	oldPool := d.ReadOnlyPool
+	d.ReadOnlyPool = newPool
+	d.mu.Unlock()
+
+	if oldPool != nil {
+		oldPool.Close()
+	}
+	return newPool, nil
+}
+
 // HealthCheck verifies both pools are reachable.
 func (d *DBPools) HealthCheck(ctx context.Context) error {
 	pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -65,19 +92,19 @@ func (d *DBPools) HealthCheck(ctx context.Context) error {
 	if err := d.AppPool.Ping(pingCtx); err != nil {
 		return fmt.Errorf("app pool unhealthy: %w", err)
 	}
-	if err := d.ReadOnlyPool.Ping(pingCtx); err != nil {
-		return fmt.Errorf("read-only pool unhealthy: %w", err)
+	if err := d.GetTargetPool().Ping(pingCtx); err != nil {
+		return fmt.Errorf("target pool unhealthy: %w", err)
 	}
 	return nil
 }
 
-// GetDatabaseName returns the active PostgreSQL database name.
+// GetDatabaseName returns the active target PostgreSQL database name.
 func (d *DBPools) GetDatabaseName(ctx context.Context) (string, error) {
 	queryCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	var dbName string
-	if err := d.AppPool.QueryRow(queryCtx, "SELECT current_database()").Scan(&dbName); err != nil {
+	if err := d.GetTargetPool().QueryRow(queryCtx, "SELECT current_database()").Scan(&dbName); err != nil {
 		return "", err
 	}
 	return dbName, nil
@@ -88,7 +115,7 @@ func (d *DBPools) Close() {
 	if d.AppPool != nil {
 		d.AppPool.Close()
 	}
-	if d.ReadOnlyPool != nil {
-		d.ReadOnlyPool.Close()
+	if ro := d.GetTargetPool(); ro != nil {
+		ro.Close()
 	}
 }

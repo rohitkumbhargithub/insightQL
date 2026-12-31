@@ -73,13 +73,35 @@ export interface MonthlyRevenuePoint {
   revenue: number;
 }
 
+export interface AnomalyAlert {
+  metric: string;
+  period: string;
+  severity: 'spike' | 'drop';
+  change_pct: number;
+  message: string;
+}
+
+export interface SemanticMetric {
+  name: string;
+  display_name: string;
+  description: string;
+  sql_formula: string;
+  table: string;
+  unit: string;
+}
+
 export interface DashboardSummary {
+  is_demo_schema: boolean;
+  database_name: string;
+  table_count: number;
+  estimated_rows: number;
   total_revenue: number;
   total_purchase_amount: number;
   total_orders: number;
   active_vendors: number;
   monthly_revenue: MonthlyRevenuePoint[];
   recent_queries: QueryHistoryItem[];
+  anomalies: AnomalyAlert[];
 }
 
 export interface SettingsInfo {
@@ -88,6 +110,11 @@ export interface SettingsInfo {
   query_timeout_ms: number;
   max_query_rows: number;
   database_name: string;
+  masked_db_url?: string;
+  has_gemini_key?: boolean;
+  masked_gemini_key?: string;
+  has_openai_key?: boolean;
+  masked_openai_key?: string;
 }
 
 export interface User {
@@ -101,6 +128,15 @@ export interface User {
 export interface AuthResponse {
   user: User;
   token: string;
+}
+
+export interface SavedDatabase {
+  id: number;
+  label: string;
+  database_name: string;
+  masked_url: string;
+  is_active: boolean;
+  created_at: string;
 }
 
 export interface PinnedChartLive {

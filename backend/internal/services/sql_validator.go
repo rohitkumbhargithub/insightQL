@@ -33,6 +33,22 @@ func (v *SQLValidator) SetMaxRows(maxRows int) {
 	v.maxRows = maxRows
 }
 
+// RefreshAllowlist replaces the allowed tables & columns dynamically (e.g. when switching DBs).
+func (v *SQLValidator) RefreshAllowlist(tables map[string]map[string]bool) {
+	if len(tables) == 0 {
+		return
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.allowedTables = tables
+}
+
+func (v *SQLValidator) getAllowedTables() map[string]map[string]bool {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.allowedTables
+}
+
 func (v *SQLValidator) getMaxRows() int {
 	v.mu.RLock()
 	defer v.mu.RUnlock()
@@ -199,6 +215,7 @@ func (v *SQLValidator) extractAndValidateTables(tokens []sqlToken, cteNames map[
 	aliases := make(map[string]string)
 	var errs []string
 
+	allowed := v.getAllowedTables()
 	for i := 0; i < len(tokens); i++ {
 		if tokens[i].kind != tokWord {
 			continue
@@ -238,7 +255,7 @@ func (v *SQLValidator) extractAndValidateTables(tokens []sqlToken, cteNames map[
 		}
 
 		if !cteNames[tableName] {
-			if _, ok := v.allowedTables[tableName]; !ok {
+			if _, ok := allowed[tableName]; !ok {
 				errs = append(errs, fmt.Sprintf("Table '%s' is not in the allowed schema", tableName))
 				continue
 			}
@@ -270,6 +287,7 @@ func (v *SQLValidator) extractAndValidateTables(tokens []sqlToken, cteNames map[
 }
 
 func (v *SQLValidator) validateQualifiedColumns(tokens []sqlToken, aliases map[string]string, cteNames map[string]bool) []string {
+	allowed := v.getAllowedTables()
 	var errs []string
 	for i := 0; i+2 < len(tokens); i++ {
 		if tokens[i].kind != tokWord || tokens[i+1].raw != "." || tokens[i+2].kind != tokWord {
@@ -290,13 +308,13 @@ func (v *SQLValidator) validateQualifiedColumns(tokens []sqlToken, aliases map[s
 		tableName, ok := aliases[qualifier]
 		if !ok {
 			// If qualifier is not a known alias or table, it might be an unknown table/schema
-			if _, isAllowed := v.allowedTables[qualifier]; !isAllowed {
+			if _, isAllowed := allowed[qualifier]; !isAllowed {
 				errs = append(errs, fmt.Sprintf("Unknown table or alias '%s' in '%s.%s'", qualifier, qualifier, col))
 			}
 			continue
 		}
 
-		cols := v.allowedTables[tableName]
+		cols := allowed[tableName]
 		if !cols[col] {
 			errs = append(errs, fmt.Sprintf("Column '%s' does not exist on table '%s'", col, tableName))
 		}

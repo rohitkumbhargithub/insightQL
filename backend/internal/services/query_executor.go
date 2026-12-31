@@ -30,6 +30,19 @@ type QueryExecutor struct {
 	timeout   time.Duration
 }
 
+// SetPool updates the read-only/target database pool safely at runtime.
+func (e *QueryExecutor) SetPool(pool *pgxpool.Pool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.roPool = pool
+}
+
+func (e *QueryExecutor) getPool() *pgxpool.Pool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.roPool
+}
+
 // SetTimeoutMs updates the query statement timeout safely at runtime.
 func (e *QueryExecutor) SetTimeoutMs(timeoutMs int) {
 	if timeoutMs <= 0 {
@@ -69,7 +82,7 @@ func (e *QueryExecutor) Execute(ctx context.Context, rawSQL string) (*QueryResul
 	defer cancel()
 
 	start := time.Now()
-	rows, err := e.roPool.Query(execCtx, val.NormalizedSQL)
+	rows, err := e.getPool().Query(execCtx, val.NormalizedSQL)
 	if err != nil {
 		return nil, fmt.Errorf("query execution failed: %w", err)
 	}
@@ -128,7 +141,7 @@ func (e *QueryExecutor) Explain(ctx context.Context, rawSQL string) (*ExplainRes
 	defer cancel()
 
 	var planJSON string
-	if err := e.roPool.QueryRow(execCtx, "EXPLAIN (FORMAT JSON) "+val.NormalizedSQL).Scan(&planJSON); err != nil {
+	if err := e.getPool().QueryRow(execCtx, "EXPLAIN (FORMAT JSON) "+val.NormalizedSQL).Scan(&planJSON); err != nil {
 		return nil, fmt.Errorf("EXPLAIN failed: %w", err)
 	}
 

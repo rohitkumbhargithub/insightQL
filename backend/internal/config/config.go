@@ -64,6 +64,18 @@ func (c *Config) UpdateRuntime(provider, model string, timeoutMs, maxRows int) e
 	return nil
 }
 
+// SetAIKeys updates Gemini/OpenAI API keys safely at runtime.
+func (c *Config) SetAIKeys(geminiKey, openAIKey string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if strings.TrimSpace(geminiKey) != "" {
+		c.GeminiAPIKey = strings.TrimSpace(geminiKey)
+	}
+	if strings.TrimSpace(openAIKey) != "" {
+		c.OpenAIAPIKey = strings.TrimSpace(openAIKey)
+	}
+}
+
 // Load reads .env (if present) and parses required/defaulted environment variables.
 func Load() (*Config, error) {
 	// Ignore error if .env does not exist (e.g. production env vars injected directly)

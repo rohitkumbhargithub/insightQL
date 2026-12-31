@@ -1,34 +1,112 @@
-import { createSignal, onMount, Show } from 'solid-js';
-import { fetchHealth, fetchSettings, updateSettings } from '../services/api';
-import type { SettingsInfo } from '../types/analytics';
+import axios from 'axios';
+import { createSignal, For, onMount, Show } from 'solid-js';
+import {
+  activateDatabase,
+  addDatabase,
+  deleteDatabase,
+  fetchDatabases,
+  fetchHealth,
+  fetchSettings,
+  updateSettings,
+} from '../services/api';
+import type { SavedDatabase, SettingsInfo } from '../types/analytics';
 import type { HealthResponse } from '../types/schema';
 
-export default function SettingsPage() {
+interface SettingsPageProps {
+  onDatabaseChanged?: () => void;
+}
+
+export default function SettingsPage(props: SettingsPageProps) {
   const [settings, setSettings] = createSignal<SettingsInfo | null>(null);
   const [health, setHealth] = createSignal<HealthResponse | null>(null);
+  const [databases, setDatabases] = createSignal<SavedDatabase[]>([]);
+  const [newLabel, setNewLabel] = createSignal('');
+  const [newDbUrl, setNewDbUrl] = createSignal('');
+  const [addingDb, setAddingDb] = createSignal(false);
+
   const [aiProvider, setAiProvider] = createSignal('gemini');
   const [aiModel, setAiModel] = createSignal('gemini-3.5-flash-lite');
   const [timeoutMs, setTimeoutMs] = createSignal(5000);
   const [maxRows, setMaxRows] = createSignal(500);
+  const [geminiApiKey, setGeminiApiKey] = createSignal('');
+  const [openAIKey, setOpenAIKey] = createSignal('');
   const [saving, setSaving] = createSignal(false);
   const [savedMsg, setSavedMsg] = createSignal<string | null>(null);
   const [error, setError] = createSignal<string | null>(null);
 
+  const extractErr = (err: unknown) => {
+    if (axios.isAxiosError(err)) {
+      const data = err.response?.data as { error?: string } | undefined;
+      if (data?.error) return data.error;
+    }
+    return err instanceof Error ? err.message : 'Request failed';
+  };
+
   onMount(async () => {
     try {
-      const [s, h] = await Promise.all([fetchSettings(), fetchHealth()]);
+      const [s, h, dbs] = await Promise.all([fetchSettings(), fetchHealth(), fetchDatabases()]);
       setSettings(s);
       setHealth(h);
+      setDatabases(dbs);
       setAiProvider(s.ai_provider);
       setAiModel(s.ai_model);
       setTimeoutMs(s.query_timeout_ms);
       setMaxRows(s.max_query_rows);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load settings');
+      setError(extractErr(err));
     }
   });
 
-  const handleSave = async (e: Event) => {
+  const handleAddDatabase = async (e: Event) => {
+    e.preventDefault();
+    if (!newDbUrl().trim()) return;
+    setAddingDb(true);
+    setError(null);
+    setSavedMsg(null);
+    try {
+      const updatedList = await addDatabase(newLabel().trim(), newDbUrl().trim());
+      setDatabases(updatedList);
+      setNewLabel('');
+      setNewDbUrl('');
+      const [s, h] = await Promise.all([fetchSettings(), fetchHealth()]);
+      setSettings(s);
+      setHealth(h);
+      props.onDatabaseChanged?.();
+      setSavedMsg(`Database "${s.database_name}" encrypted, saved, and activated!`);
+    } catch (err) {
+      setError(extractErr(err));
+    } finally {
+      setAddingDb(false);
+    }
+  };
+
+  const handleActivateDatabase = async (id: number) => {
+    setError(null);
+    setSavedMsg(null);
+    try {
+      const updatedList = await activateDatabase(id);
+      setDatabases(updatedList);
+      const [s, h] = await Promise.all([fetchSettings(), fetchHealth()]);
+      setSettings(s);
+      setHealth(h);
+      props.onDatabaseChanged?.();
+      setSavedMsg(`Switched active database to "${s.database_name}"`);
+    } catch (err) {
+      setError(extractErr(err));
+    }
+  };
+
+  const handleDeleteDatabase = async (id: number) => {
+    setError(null);
+    try {
+      const updatedList = await deleteDatabase(id);
+      setDatabases(updatedList);
+    } catch (err) {
+      setError(extractErr(err));
+    }
+  };
+
+  const handleSaveSettings = async (e: Event) => {
     e.preventDefault();
     setSaving(true);
     setError(null);
@@ -39,11 +117,15 @@ export default function SettingsPage() {
         ai_model: aiModel(),
         query_timeout_ms: Number(timeoutMs()),
         max_query_rows: Number(maxRows()),
+        ...(geminiApiKey().trim() ? { gemini_api_key: geminiApiKey().trim() } : {}),
+        ...(openAIKey().trim() ? { openai_api_key: openAIKey().trim() } : {}),
       });
       setSettings(updated);
-      setSavedMsg('Runtime settings updated!');
+      setGeminiApiKey('');
+      setOpenAIKey('');
+      setSavedMsg('AI & guardrail settings saved & encrypted!');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save settings');
+      setError(extractErr(err));
     } finally {
       setSaving(false);
     }
@@ -52,9 +134,9 @@ export default function SettingsPage() {
   return (
     <div class="space-y-6 max-w-3xl">
       <header>
-        <h2 class="text-2xl font-bold text-slate-900">Settings & Security Limits</h2>
+        <h2 class="text-2xl font-bold text-slate-900">Settings & Connections</h2>
         <p class="text-sm text-slate-500 mt-1">
-          View database status and adjust runtime AI & query guardrails
+          Save multiple PostgreSQL databases (like <code class="font-mono text-indigo-700">metalman</code>) and AI keys encrypted with AES-256-GCM.
         </p>
       </header>
 
@@ -74,27 +156,99 @@ export default function SettingsPage() {
         )}
       </Show>
 
-      <Show when={settings()}>
-        {(s) => (
-          <form onSubmit={(e) => void handleSave(e)} class="space-y-4">
-            <section class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3">
-              <h3 class="text-sm font-semibold text-slate-800">Database Connection</h3>
-              <div class="grid grid-cols-2 gap-4 text-sm">
-                <div>
-                  <span class="text-slate-500 block text-xs">Status</span>
-                  <span class="font-medium text-emerald-700">
-                    {health()?.database || 'unknown'}
-                  </span>
+      {/* Saved Databases Manager */}
+      <section class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-4">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-slate-800">Saved Database Connections</h3>
+          <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[11px] font-semibold">
+            {health()?.database || 'connected'} · {settings()?.database_name || 'insightql_demo'}
+          </span>
+        </div>
+
+        <div class="space-y-2">
+          <For each={databases()}>
+            {(db) => (
+              <div
+                class={`p-3 rounded-lg border flex flex-wrap items-center justify-between gap-3 text-xs ${
+                  db.is_active ? 'bg-indigo-50/60 border-indigo-200' : 'bg-slate-50 border-slate-200'
+                }`}
+              >
+                <div class="space-y-0.5 min-w-0">
+                  <div class="flex items-center gap-2">
+                    <span class="font-semibold text-slate-800">{db.label}</span>
+                    <span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono text-[10px] text-slate-600">
+                      {db.database_name}
+                    </span>
+                    <Show when={db.is_active}>
+                      <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-semibold text-[10px]">
+                        Active
+                      </span>
+                    </Show>
+                  </div>
+                  <div class="font-mono text-[11px] text-slate-500 truncate">{db.masked_url}</div>
                 </div>
-                <div>
-                  <span class="text-slate-500 block text-xs">Database Name</span>
-                  <span class="font-mono text-slate-800">{s().database_name || 'insightql_demo'}</span>
+
+                <div class="flex items-center gap-2">
+                  <Show when={!db.is_active}>
+                    <button
+                      type="button"
+                      onClick={() => void handleActivateDatabase(db.id)}
+                      class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-medium transition cursor-pointer"
+                    >
+                      Use Database
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteDatabase(db.id)}
+                      class="px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </Show>
                 </div>
               </div>
-            </section>
+            )}
+          </For>
+        </div>
 
+        {/* Add New Database Form */}
+        <form onSubmit={(e) => void handleAddDatabase(e)} class="pt-3 border-t border-slate-100 space-y-3">
+          <h4 class="text-xs font-semibold text-slate-700">Add New Database Connection</h4>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <input
+              type="text"
+              value={newLabel()}
+              onInput={(e) => setNewLabel(e.currentTarget.value)}
+              placeholder="Label (e.g., Metalman Prod)"
+              class="px-3 py-2 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <input
+              type="password"
+              required
+              value={newDbUrl()}
+              onInput={(e) => setNewDbUrl(e.currentTarget.value)}
+              placeholder="postgres://postgres:pass@localhost:5432/metalman?sslmode=disable"
+              class="sm:col-span-2 px-3 py-2 rounded-lg border border-slate-200 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+          </div>
+          <div class="flex justify-end">
+            <button
+              type="submit"
+              disabled={addingDb()}
+              class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-medium transition cursor-pointer"
+            >
+              {addingDb() ? 'Testing & Saving...' : 'Test, Encrypt & Add Database'}
+            </button>
+          </div>
+        </form>
+      </section>
+
+      {/* AI Provider & Guardrails */}
+      <Show when={settings()}>
+        {(s) => (
+          <form onSubmit={(e) => void handleSaveSettings(e)} class="space-y-4">
             <section class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-4">
-              <h3 class="text-sm font-semibold text-slate-800">AI Provider Configuration</h3>
+              <h3 class="text-sm font-semibold text-slate-800">AI Provider & Encrypted API Keys</h3>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                 <div>
                   <label class="text-slate-600 block text-xs font-medium mb-1">Provider</label>
@@ -117,9 +271,33 @@ export default function SettingsPage() {
                   />
                 </div>
               </div>
-              <p class="text-xs text-slate-500">
-                API keys (<code class="font-mono">GEMINI_API_KEY</code> / <code class="font-mono">OPENAI_API_KEY</code>) are read securely from <code class="font-mono">backend/.env</code>.
-              </p>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                <div>
+                  <label class="text-slate-600 block text-xs font-medium mb-1">
+                    Gemini API Key {s().has_gemini_key ? `(${s().masked_gemini_key})` : '(not set)'}
+                  </label>
+                  <input
+                    type="password"
+                    value={geminiApiKey()}
+                    onInput={(e) => setGeminiApiKey(e.currentTarget.value)}
+                    placeholder="Enter new Gemini API key..."
+                    class="w-full px-3 py-2 rounded-lg border border-slate-200 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label class="text-slate-600 block text-xs font-medium mb-1">
+                    OpenAI API Key {s().has_openai_key ? `(${s().masked_openai_key})` : '(not set)'}
+                  </label>
+                  <input
+                    type="password"
+                    value={openAIKey()}
+                    onInput={(e) => setOpenAIKey(e.currentTarget.value)}
+                    placeholder="Enter new OpenAI API key..."
+                    class="w-full px-3 py-2 rounded-lg border border-slate-200 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+              </div>
             </section>
 
             <section class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-4">
@@ -156,7 +334,7 @@ export default function SettingsPage() {
                 disabled={saving()}
                 class="px-5 py-2.5 rounded-lg bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 disabled:opacity-50 text-white text-sm font-medium transition cursor-pointer"
               >
-                {saving() ? 'Saving...' : 'Save Runtime Settings'}
+                {saving() ? 'Encrypting & Saving...' : 'Save AI & Guardrail Settings'}
               </button>
             </div>
           </form>

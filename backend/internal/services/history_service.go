@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -25,14 +27,28 @@ type MonthlyRevenuePoint struct {
 	Revenue float64 `json:"revenue"`
 }
 
+// AnomalyAlert highlights an unusual spike or drop in time-series metrics.
+type AnomalyAlert struct {
+	Metric    string  `json:"metric"`
+	Period    string  `json:"period"`
+	Severity  string  `json:"severity"` // "spike" | "drop"
+	ChangePct float64 `json:"change_pct"`
+	Message   string  `json:"message"`
+}
+
 // DashboardSummary holds the top-level KPIs and chart data for the Analytics Dashboard.
 type DashboardSummary struct {
+	IsDemoSchema        bool                  `json:"is_demo_schema"`
+	DatabaseName        string                `json:"database_name"`
+	TableCount          int                   `json:"table_count"`
+	EstimatedRows       int64                 `json:"estimated_rows"`
 	TotalRevenue        float64               `json:"total_revenue"`
 	TotalPurchaseAmount float64               `json:"total_purchase_amount"`
 	TotalOrders         int                   `json:"total_orders"`
 	ActiveVendors       int                   `json:"active_vendors"`
 	MonthlyRevenue      []MonthlyRevenuePoint `json:"monthly_revenue"`
 	RecentQueries       []QueryHistoryItem    `json:"recent_queries"`
+	Anomalies           []AnomalyAlert        `json:"anomalies"`
 }
 
 // HistoryService manages query_history persistence and dashboard summaries.
@@ -103,53 +119,84 @@ func (s *HistoryService) List(ctx context.Context, userID, limit int) ([]QueryHi
 	return items, rows.Err()
 }
 
-// GetDashboardSummary computes KPIs, 6-month revenue trend, and recent queries for a user.
-func (s *HistoryService) GetDashboardSummary(ctx context.Context, userID int) (*DashboardSummary, error) {
+// GetDashboardSummary computes KPIs (demo schema or generic DB stats) and recent queries for a user.
+func (s *HistoryService) GetDashboardSummary(ctx context.Context, userID int, targetPool *pgxpool.Pool) (*DashboardSummary, error) {
+	if targetPool == nil {
+		targetPool = s.appPool
+	}
 	summary := &DashboardSummary{
 		MonthlyRevenue: []MonthlyRevenuePoint{},
 		RecentQueries:  []QueryHistoryItem{},
+		Anomalies:      []AnomalyAlert{},
 	}
 
-	kpiQuery := `
+	_ = targetPool.QueryRow(ctx, "SELECT current_database()").Scan(&summary.DatabaseName)
+	_ = targetPool.QueryRow(ctx, `
 		SELECT
-			COALESCE((SELECT SUM(total_amount)::float8 FROM sales_orders), 0),
-			COALESCE((SELECT SUM(total_amount)::float8 FROM purchase_orders), 0),
-			(SELECT COUNT(*) FROM sales_orders) + (SELECT COUNT(*) FROM purchase_orders),
-			(SELECT COUNT(*) FROM vendors)
-	`
-	if err := s.appPool.QueryRow(ctx, kpiQuery).Scan(
-		&summary.TotalRevenue,
-		&summary.TotalPurchaseAmount,
-		&summary.TotalOrders,
-		&summary.ActiveVendors,
-	); err != nil {
-		return nil, err
-	}
+			COUNT(*),
+			COALESCE(SUM(GREATEST(reltuples, 0))::bigint, 0)
+		FROM pg_class c
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relkind = 'r'
+		  AND c.relname NOT IN ('users', 'query_history', 'pinned_charts', 'app_settings')
+	`).Scan(&summary.TableCount, &summary.EstimatedRows)
 
-	trendQuery := `
-		SELECT
-			TO_CHAR(DATE_TRUNC('month', order_date), 'YYYY-MM') AS month,
-			ROUND(SUM(total_amount)::numeric, 2)::float8 AS revenue
-		FROM sales_orders
-		WHERE order_date >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '5 months'
-		GROUP BY DATE_TRUNC('month', order_date)
-		ORDER BY DATE_TRUNC('month', order_date) ASC
-	`
-	rows, err := s.appPool.Query(ctx, trendQuery)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+	var hasDemoTables bool
+	_ = targetPool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM information_schema.tables
+			WHERE table_schema = 'public' AND table_name = 'sales_orders'
+		) AND EXISTS (
+			SELECT 1 FROM information_schema.tables
+			WHERE table_schema = 'public' AND table_name = 'purchase_orders'
+		)
+	`).Scan(&hasDemoTables)
 
-	for rows.Next() {
-		var pt MonthlyRevenuePoint
-		if err := rows.Scan(&pt.Month, &pt.Revenue); err != nil {
+	summary.IsDemoSchema = hasDemoTables
+
+	if hasDemoTables {
+		kpiQuery := `
+			SELECT
+				COALESCE((SELECT SUM(total_amount)::float8 FROM sales_orders), 0),
+				COALESCE((SELECT SUM(total_amount)::float8 FROM purchase_orders), 0),
+				(SELECT COUNT(*) FROM sales_orders) + (SELECT COUNT(*) FROM purchase_orders),
+				(SELECT COUNT(*) FROM vendors)
+		`
+		if err := targetPool.QueryRow(ctx, kpiQuery).Scan(
+			&summary.TotalRevenue,
+			&summary.TotalPurchaseAmount,
+			&summary.TotalOrders,
+			&summary.ActiveVendors,
+		); err != nil {
 			return nil, err
 		}
-		summary.MonthlyRevenue = append(summary.MonthlyRevenue, pt)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+
+		trendQuery := `
+			SELECT
+				TO_CHAR(DATE_TRUNC('month', order_date), 'YYYY-MM') AS month,
+				ROUND(SUM(total_amount)::numeric, 2)::float8 AS revenue
+			FROM sales_orders
+			WHERE order_date >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '5 months'
+			GROUP BY DATE_TRUNC('month', order_date)
+			ORDER BY DATE_TRUNC('month', order_date) ASC
+		`
+		rows, err := targetPool.Query(ctx, trendQuery)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var pt MonthlyRevenuePoint
+			if err := rows.Scan(&pt.Month, &pt.Revenue); err != nil {
+				return nil, err
+			}
+			summary.MonthlyRevenue = append(summary.MonthlyRevenue, pt)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		summary.Anomalies = DetectMonthlyAnomalies(summary.MonthlyRevenue)
 	}
 
 	recent, err := s.List(ctx, userID, 5)
@@ -158,4 +205,35 @@ func (s *HistoryService) GetDashboardSummary(ctx context.Context, userID int) (*
 	}
 
 	return summary, nil
+}
+
+// DetectMonthlyAnomalies flags month-over-month swings >= 20% in monthly revenue.
+func DetectMonthlyAnomalies(points []MonthlyRevenuePoint) []AnomalyAlert {
+	alerts := make([]AnomalyAlert, 0)
+	for i := 1; i < len(points); i++ {
+		prev := points[i-1].Revenue
+		curr := points[i].Revenue
+		if prev <= 0 {
+			continue
+		}
+		pct := math.Round(((curr-prev)/prev)*1000) / 10
+		if pct >= 20 {
+			alerts = append(alerts, AnomalyAlert{
+				Metric:    "Monthly Revenue",
+				Period:    points[i].Month,
+				Severity:  "spike",
+				ChangePct: pct,
+				Message:   fmt.Sprintf("Revenue jumped +%.1f%% in %s compared to %s", pct, points[i].Month, points[i-1].Month),
+			})
+		} else if pct <= -20 {
+			alerts = append(alerts, AnomalyAlert{
+				Metric:    "Monthly Revenue",
+				Period:    points[i].Month,
+				Severity:  "drop",
+				ChangePct: pct,
+				Message:   fmt.Sprintf("Revenue dropped %.1f%% in %s compared to %s", pct, points[i].Month, points[i-1].Month),
+			})
+		}
+	}
+	return alerts
 }

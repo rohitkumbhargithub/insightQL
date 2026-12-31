@@ -60,6 +60,14 @@ func (r *ToolRegistry) Definitions() []ToolDefinition {
 			},
 		},
 		{
+			Name:        "get_semantic_metrics",
+			Description: "Retrieve official governed business metric definitions and SQL formulas (e.g., Gross Revenue, AOV, Total Purchase Spend).",
+			Parameters: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{},
+			},
+		},
+		{
 			Name:        "validate_sql",
 			Description: "Validate a PostgreSQL SELECT query against security rules, allowlists, and row limits before execution.",
 			Parameters: map[string]any{
@@ -134,6 +142,14 @@ func (r *ToolRegistry) Execute(ctx context.Context, name string, rawArgs json.Ra
 		return ToolExecutionOutcome{
 			Output:         map[string]any{"relationships": rels},
 			SummaryMessage: fmt.Sprintf("Found %d foreign-key relationship(s)", len(rels)),
+			Success:        true,
+		}
+
+	case "get_semantic_metrics":
+		metrics := services.GetSemanticMetrics()
+		return ToolExecutionOutcome{
+			Output:         map[string]any{"metrics": metrics},
+			SummaryMessage: fmt.Sprintf("Loaded %d governed semantic metric(s)", len(metrics)),
 			Success:        true,
 		}
 

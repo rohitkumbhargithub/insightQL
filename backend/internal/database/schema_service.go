@@ -5,18 +5,26 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// AllowedTables defines the exact business tables exposed to the AI and Schema Explorer.
-// Internal tables like query_history are intentionally excluded.
+// AllowedTables defines the default business tables for unit tests and initial allowlists.
 var AllowedTables = []string{
 	"vendors",
 	"products",
 	"employees",
 	"purchase_orders",
 	"sales_orders",
+}
+
+// internalExcludedTables are never exposed to the AI agent or Schema Explorer.
+var internalExcludedTables = map[string]bool{
+	"users":         true,
+	"query_history": true,
+	"pinned_charts": true,
+	"app_settings":  true,
 }
 
 // ColumnInfo describes a single database column.
@@ -43,8 +51,9 @@ type Relationship struct {
 	TargetColumn   string `json:"target_column"`
 }
 
-// SchemaService introspects PostgreSQL metadata for allowlisted tables.
+// SchemaService introspects PostgreSQL metadata for public tables.
 type SchemaService struct {
+	mu   sync.RWMutex
 	pool *pgxpool.Pool
 }
 
@@ -53,9 +62,61 @@ func NewSchemaService(pool *pgxpool.Pool) *SchemaService {
 	return &SchemaService{pool: pool}
 }
 
-// GetSchema returns table and column metadata for all allowed tables (or a filtered subset).
+// SetPool updates the target database pool safely at runtime.
+func (s *SchemaService) SetPool(pool *pgxpool.Pool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pool = pool
+}
+
+func (s *SchemaService) getPool() *pgxpool.Pool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.pool
+}
+
+// DiscoverPublicTables returns a map of table_name -> column_name -> true for all public base tables.
+func (s *SchemaService) DiscoverPublicTables(ctx context.Context) (map[string]map[string]bool, error) {
+	query := `
+		SELECT c.table_name, c.column_name
+		FROM information_schema.columns c
+		JOIN information_schema.tables t
+		  ON c.table_schema = t.table_schema AND c.table_name = t.table_name
+		WHERE c.table_schema = 'public'
+		  AND t.table_type = 'BASE TABLE'
+	`
+	rows, err := s.getPool().Query(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	discovered := make(map[string]map[string]bool)
+	for rows.Next() {
+		var tbl, col string
+		if err := rows.Scan(&tbl, &col); err != nil {
+			return nil, err
+		}
+		lowerTbl := strings.ToLower(tbl)
+		if internalExcludedTables[lowerTbl] {
+			continue
+		}
+		if discovered[lowerTbl] == nil {
+			discovered[lowerTbl] = make(map[string]bool)
+		}
+		discovered[lowerTbl][strings.ToLower(col)] = true
+	}
+	return discovered, rows.Err()
+}
+
+// GetSchema returns table and column metadata for all public tables (or a filtered subset).
 func (s *SchemaService) GetSchema(ctx context.Context, tableFilter []string) ([]TableSchema, error) {
-	targetTables := filterAllowedTables(tableFilter)
+	discovered, err := s.DiscoverPublicTables(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to discover tables: %w", err)
+	}
+
+	targetTables := filterDiscoveredTables(discovered, tableFilter)
 	if len(targetTables) == 0 {
 		return []TableSchema{}, nil
 	}
@@ -87,7 +148,7 @@ func (s *SchemaService) GetSchema(ctx context.Context, tableFilter []string) ([]
 		ORDER BY table_name, ordinal_position
 	`
 
-	rows, err := s.pool.Query(ctx, query, targetTables)
+	rows, err := s.getPool().Query(ctx, query, targetTables)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query columns: %w", err)
 	}
@@ -130,8 +191,17 @@ func (s *SchemaService) GetSchema(ctx context.Context, tableFilter []string) ([]
 	return result, nil
 }
 
-// GetRelationships returns all foreign key relationships among allowlisted tables.
+// GetRelationships returns all foreign key relationships among public non-internal tables.
 func (s *SchemaService) GetRelationships(ctx context.Context) ([]Relationship, error) {
+	discovered, err := s.DiscoverPublicTables(ctx)
+	if err != nil {
+		return nil, err
+	}
+	targetTables := filterDiscoveredTables(discovered, nil)
+	if len(targetTables) == 0 {
+		return []Relationship{}, nil
+	}
+
 	query := `
 		SELECT
 			tc.constraint_name,
@@ -153,7 +223,7 @@ func (s *SchemaService) GetRelationships(ctx context.Context) ([]Relationship, e
 		ORDER BY tc.table_name, kcu.column_name
 	`
 
-	rows, err := s.pool.Query(ctx, query, AllowedTables)
+	rows, err := s.getPool().Query(ctx, query, targetTables)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query foreign keys: %w", err)
 	}
@@ -191,7 +261,7 @@ func (s *SchemaService) getPrimaryKeys(ctx context.Context, tables []string) (ma
 		  AND tc.table_name = ANY($1)
 	`
 
-	rows, err := s.pool.Query(ctx, query, tables)
+	rows, err := s.getPool().Query(ctx, query, tables)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query primary keys: %w", err)
 	}
@@ -206,6 +276,28 @@ func (s *SchemaService) getPrimaryKeys(ctx context.Context, tables []string) (ma
 		pks[tbl+"."+col] = true
 	}
 	return pks, rows.Err()
+}
+
+func filterDiscoveredTables(discovered map[string]map[string]bool, requested []string) []string {
+	if len(requested) == 0 {
+		out := make([]string, 0, len(discovered))
+		for t := range discovered {
+			out = append(out, t)
+		}
+		sort.Strings(out)
+		return out
+	}
+
+	var filtered []string
+	seen := make(map[string]bool)
+	for _, req := range requested {
+		clean := strings.ToLower(strings.TrimSpace(req))
+		if _, ok := discovered[clean]; ok && !seen[clean] {
+			filtered = append(filtered, clean)
+			seen[clean] = true
+		}
+	}
+	return filtered
 }
 
 func filterAllowedTables(requested []string) []string {

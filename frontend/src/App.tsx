@@ -5,8 +5,15 @@ import LoginPage from './pages/LoginPage';
 import QueryHistory from './pages/QueryHistory';
 import SchemaExplorer from './pages/SchemaExplorer';
 import SettingsPage from './pages/SettingsPage';
-import { clearAuthToken, fetchCurrentUser, fetchHealth, getAuthToken } from './services/api';
-import type { User } from './types/analytics';
+import {
+  activateDatabase,
+  clearAuthToken,
+  fetchCurrentUser,
+  fetchDatabases,
+  fetchHealth,
+  getAuthToken,
+} from './services/api';
+import type { SavedDatabase, User } from './types/analytics';
 import type { HealthResponse } from './types/schema';
 
 type NavTab = 'dashboard' | 'workspace' | 'schema' | 'history' | 'settings';
@@ -25,8 +32,20 @@ export default function App() {
   const [activeTab, setActiveTab] = createSignal<NavTab>('dashboard');
   const [health, setHealth] = createSignal<HealthResponse | null>(null);
   const [checkingHealth, setCheckingHealth] = createSignal(true);
+  const [databases, setDatabases] = createSignal<SavedDatabase[]>([]);
+  const [dbVersion, setDbVersion] = createSignal(0);
+  const [switchingDb, setSwitchingDb] = createSignal(false);
   const [pendingQuestion, setPendingQuestion] = createSignal<string | undefined>(undefined);
   const [pendingSQL, setPendingSQL] = createSignal<string | undefined>(undefined);
+
+  const loadDatabases = async () => {
+    try {
+      const list = await fetchDatabases();
+      setDatabases(list);
+    } catch {
+      // ignore if not authenticated yet
+    }
+  };
 
   const checkHealth = async () => {
     setCheckingHealth(true);
@@ -47,6 +66,7 @@ export default function App() {
       try {
         const me = await fetchCurrentUser();
         setUser(me);
+        void loadDatabases();
       } catch {
         clearAuthToken();
         setUser(null);
@@ -54,6 +74,18 @@ export default function App() {
     }
     setAuthChecking(false);
   });
+
+  const handleSelectDatabase = async (id: number) => {
+    setSwitchingDb(true);
+    try {
+      const updated = await activateDatabase(id);
+      setDatabases(updated);
+      await checkHealth();
+      setDbVersion((v) => v + 1);
+    } finally {
+      setSwitchingDb(false);
+    }
+  };
 
   const handleSignOut = () => {
     clearAuthToken();
@@ -84,14 +116,21 @@ export default function App() {
     >
       <Show
         when={user()}
-        fallback={<LoginPage onAuthenticated={(u) => setUser(u)} />}
+        fallback={
+          <LoginPage
+            onAuthenticated={(u) => {
+              setUser(u);
+              void loadDatabases();
+            }}
+          />
+        }
       >
         {(currentUser) => (
-          <div class="min-h-screen flex bg-slate-50 text-slate-900">
+          <div class="h-screen overflow-hidden flex bg-slate-50 text-slate-900">
             {/* Sidebar */}
-            <aside class="w-64 bg-white border-r border-slate-200 flex flex-col justify-between p-5 shrink-0">
+            <aside class="w-64 h-full bg-white border-r border-slate-200 flex flex-col justify-between p-4 shrink-0 overflow-y-auto">
               <div>
-                <div class="flex items-center gap-2.5 mb-8">
+                <div class="flex items-center gap-2.5 mb-6">
                   <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 to-purple-600 flex items-center justify-center text-white font-bold shadow-sm">
                     IQ
                   </div>
@@ -107,7 +146,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setActiveTab(item.id)}
-                        class={`w-full text-left px-3 py-2.5 rounded-lg transition cursor-pointer ${
+                        class={`w-full text-left px-3 py-2 rounded-lg transition cursor-pointer ${
                           activeTab() === item.id
                             ? 'bg-indigo-50 text-indigo-700 font-semibold'
                             : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
@@ -120,7 +159,31 @@ export default function App() {
                 </nav>
               </div>
 
-              <div class="space-y-3">
+              <div class="space-y-2.5 pt-4">
+                {/* Active Database Switcher */}
+                <Show when={databases().length > 0}>
+                  <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
+                    <label class="font-semibold text-slate-700 block">Active Database</label>
+                    <select
+                      disabled={switchingDb()}
+                      value={databases().find((d) => d.is_active)?.id ?? ''}
+                      onChange={(e) => {
+                        const id = Number(e.currentTarget.value);
+                        if (id) void handleSelectDatabase(id);
+                      }}
+                      class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    >
+                      <For each={databases()}>
+                        {(db) => (
+                          <option value={db.id}>
+                            {db.label} ({db.database_name})
+                          </option>
+                        )}
+                      </For>
+                    </select>
+                  </div>
+                </Show>
+
                 {/* User Profile Card */}
                 <div class="p-3 rounded-xl bg-indigo-50/60 border border-indigo-100 text-xs flex items-center justify-between gap-2">
                   <div class="min-w-0">
@@ -178,7 +241,7 @@ export default function App() {
             {/* Main Content */}
             <main class="flex-1 p-8 max-w-6xl overflow-y-auto">
               <Show when={activeTab() === 'dashboard'}>
-                <AnalyticsDashboard onAskQuestion={openWorkspaceWithQuestion} />
+                <AnalyticsDashboard onAskQuestion={openWorkspaceWithQuestion} dbVersion={dbVersion()} />
               </Show>
               <Show when={activeTab() === 'workspace'}>
                 <AIQueryWorkspace
@@ -191,13 +254,19 @@ export default function App() {
                 />
               </Show>
               <Show when={activeTab() === 'schema'}>
-                <SchemaExplorer />
+                <SchemaExplorer dbVersion={dbVersion()} />
               </Show>
               <Show when={activeTab() === 'history'}>
                 <QueryHistory onRerun={openWorkspaceWithRerun} />
               </Show>
               <Show when={activeTab() === 'settings'}>
-                <SettingsPage />
+                <SettingsPage
+                  onDatabaseChanged={() => {
+                    void loadDatabases();
+                    void checkHealth();
+                    setDbVersion((v) => v + 1);
+                  }}
+                />
               </Show>
             </main>
           </div>

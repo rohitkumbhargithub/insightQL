@@ -8,6 +8,8 @@ import type {
   ExplainResult,
   PinnedChartLive,
   QueryHistoryItem,
+  SavedDatabase,
+  SemanticMetric,
   SettingsInfo,
   SQLExecuteResponse,
   User,
@@ -89,6 +91,11 @@ export async function fetchSchema(): Promise<TableSchema[]> {
 export async function fetchRelationships(): Promise<Relationship[]> {
   const { data } = await apiClient.get<{ relationships: Relationship[] }>('/api/schema/relationships');
   return data.relationships;
+}
+
+export async function fetchSemanticMetrics(): Promise<SemanticMetric[]> {
+  const { data } = await apiClient.get<{ metrics: SemanticMetric[] }>('/api/semantic-metrics');
+  return data.metrics;
 }
 
 // ============================================================
@@ -237,7 +244,34 @@ export async function updateSettings(payload: {
   ai_model: string;
   query_timeout_ms: number;
   max_query_rows: number;
+  database_url?: string;
+  gemini_api_key?: string;
+  openai_api_key?: string;
 }): Promise<SettingsInfo> {
   const { data } = await apiClient.put<SettingsInfo>('/api/settings', payload);
   return data;
+}
+
+export async function fetchDatabases(): Promise<SavedDatabase[]> {
+  const { data } = await apiClient.get<{ databases: SavedDatabase[] }>('/api/databases');
+  return data.databases;
+}
+
+export async function addDatabase(label: string, database_url: string): Promise<SavedDatabase[]> {
+  const { data } = await apiClient.post<{ databases: SavedDatabase[] }>('/api/databases', {
+    label,
+    database_url,
+    activate: true,
+  });
+  return data.databases;
+}
+
+export async function activateDatabase(id: number): Promise<SavedDatabase[]> {
+  const { data } = await apiClient.post<{ databases: SavedDatabase[] }>(`/api/databases/${id}/activate`);
+  return data.databases;
+}
+
+export async function deleteDatabase(id: number): Promise<SavedDatabase[]> {
+  const { data } = await apiClient.delete<{ databases: SavedDatabase[] }>(`/api/databases/${id}`);
+  return data.databases;
 }

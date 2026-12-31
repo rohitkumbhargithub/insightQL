@@ -1,10 +1,11 @@
-import { createSignal, For, onMount, Show } from 'solid-js';
+import { createEffect, createSignal, For, on, Show } from 'solid-js';
 import AutoChart from '../charts/AutoChart';
 import { deletePinnedChart, fetchDashboardSummary, fetchPinnedCharts } from '../services/api';
 import type { ChartConfig, DashboardSummary, PinnedChartLive } from '../types/analytics';
 
 interface AnalyticsDashboardProps {
   onAskQuestion: (question: string) => void;
+  dbVersion?: number;
 }
 
 export default function AnalyticsDashboard(props: AnalyticsDashboardProps) {
@@ -37,9 +38,14 @@ export default function AnalyticsDashboard(props: AnalyticsDashboardProps) {
     }
   };
 
-  onMount(() => {
-    void loadSummary();
-  });
+  createEffect(
+    on(
+      () => props.dbVersion,
+      () => {
+        void loadSummary();
+      }
+    )
+  );
 
   const revenueChartConfig = (): ChartConfig => {
     const s = summary();
@@ -76,7 +82,10 @@ export default function AnalyticsDashboard(props: AnalyticsDashboardProps) {
         <div>
           <h2 class="text-2xl font-bold text-slate-900">Analytics Dashboard</h2>
           <p class="text-sm text-slate-500 mt-1">
-            Real-time business overview from <code class="px-1.5 py-0.5 rounded bg-slate-100 text-indigo-700">insightql_demo</code>
+            Real-time business overview from{' '}
+            <code class="px-1.5 py-0.5 rounded bg-slate-100 text-indigo-700">
+              {summary()?.database_name || 'insightql_demo'}
+            </code>
           </p>
         </div>
         <button
@@ -116,34 +125,113 @@ export default function AnalyticsDashboard(props: AnalyticsDashboardProps) {
       <Show when={!loading() && summary()}>
         {(s) => (
           <>
-            {/* KPI Cards */}
-            <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
-                <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Total Revenue</p>
-                <p class="text-2xl font-bold text-slate-900 mt-2">{formatCurrency(s().total_revenue)}</p>
-                <p class="text-xs text-emerald-600 mt-1">From sales_orders</p>
-              </div>
-              <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
-                <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Total Purchases</p>
-                <p class="text-2xl font-bold text-slate-900 mt-2">{formatCurrency(s().total_purchase_amount)}</p>
-                <p class="text-xs text-indigo-600 mt-1">From purchase_orders</p>
-              </div>
-              <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
-                <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Total Orders</p>
-                <p class="text-2xl font-bold text-slate-900 mt-2">{s().total_orders.toLocaleString()}</p>
-                <p class="text-xs text-slate-500 mt-1">Sales + Purchase orders</p>
-              </div>
-              <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
-                <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Active Vendors</p>
-                <p class="text-2xl font-bold text-slate-900 mt-2">{s().active_vendors}</p>
-                <p class="text-xs text-purple-600 mt-1">Registered suppliers</p>
-              </div>
-            </section>
+            {/* KPI Cards (Demo Schema vs Generic Connected DB) */}
+            <Show
+              when={s().is_demo_schema}
+              fallback={
+                <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+                    <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Connected DB</p>
+                    <p class="text-xl font-bold font-mono text-indigo-700 mt-2 truncate">{s().database_name}</p>
+                    <p class="text-xs text-emerald-600 mt-1">Live PostgreSQL</p>
+                  </div>
+                  <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+                    <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Public Tables</p>
+                    <p class="text-2xl font-bold text-slate-900 mt-2">{s().table_count}</p>
+                    <p class="text-xs text-slate-500 mt-1">Auto-discovered</p>
+                  </div>
+                  <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+                    <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Estimated Rows</p>
+                    <p class="text-2xl font-bold text-slate-900 mt-2">{s().estimated_rows.toLocaleString()}</p>
+                    <p class="text-xs text-purple-600 mt-1">Across all tables</p>
+                  </div>
+                  <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+                    <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Pinned Charts</p>
+                    <p class="text-2xl font-bold text-slate-900 mt-2">{pinnedCharts().length}</p>
+                    <p class="text-xs text-slate-500 mt-1">Live SQL cards</p>
+                  </div>
+                </section>
+              }
+            >
+              <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+                  <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Total Revenue</p>
+                  <p class="text-2xl font-bold text-slate-900 mt-2">{formatCurrency(s().total_revenue)}</p>
+                  <p class="text-xs text-emerald-600 mt-1">From sales_orders</p>
+                </div>
+                <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+                  <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Total Purchases</p>
+                  <p class="text-2xl font-bold text-slate-900 mt-2">{formatCurrency(s().total_purchase_amount)}</p>
+                  <p class="text-xs text-indigo-600 mt-1">From purchase_orders</p>
+                </div>
+                <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+                  <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Total Orders</p>
+                  <p class="text-2xl font-bold text-slate-900 mt-2">{s().total_orders.toLocaleString()}</p>
+                  <p class="text-xs text-slate-500 mt-1">Sales + Purchase orders</p>
+                </div>
+                <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+                  <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Active Vendors</p>
+                  <p class="text-2xl font-bold text-slate-900 mt-2">{s().active_vendors}</p>
+                  <p class="text-xs text-purple-600 mt-1">Registered suppliers</p>
+                </div>
+              </section>
+            </Show>
+
+            {/* Automated Anomaly Alerts */}
+            <Show when={s().anomalies && s().anomalies.length > 0}>
+              <section class="bg-white rounded-xl border border-amber-200 p-4 shadow-xs space-y-2.5">
+                <h3 class="text-sm font-semibold text-slate-800">Automated Anomaly Detection</h3>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  <For each={s().anomalies}>
+                    {(alert) => (
+                      <div
+                        class={`px-3.5 py-2.5 rounded-lg border text-xs flex items-center justify-between gap-2 ${
+                          alert.severity === 'spike'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                            : 'bg-rose-50 border-rose-200 text-rose-800'
+                        }`}
+                      >
+                        <span>{alert.message}</span>
+                        <span class="font-mono font-bold shrink-0">
+                          {alert.change_pct > 0 ? `+${alert.change_pct}%` : `${alert.change_pct}%`}
+                        </span>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </section>
+            </Show>
 
             {/* Revenue Chart & Recent Queries */}
             <section class="grid grid-cols-1 lg:grid-cols-3 gap-5">
               <div class="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
-                <AutoChart config={revenueChartConfig()} heightClass="h-72" />
+                <Show
+                  when={s().is_demo_schema && s().monthly_revenue.length > 0}
+                  fallback={
+                    <div class="h-full flex flex-col justify-center items-start space-y-3 py-6 px-2">
+                      <span class="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-semibold">
+                        Custom Database Mode · {s().database_name}
+                      </span>
+                      <h3 class="text-lg font-semibold text-slate-900">
+                        Ready to analyze {s().table_count} tables ({s().estimated_rows.toLocaleString()} rows)
+                      </h3>
+                      <p class="text-sm text-slate-500">
+                        Ask any plain-English question in the bar above or open the AI Query Workspace to generate charts and pin them here.
+                      </p>
+                      <div class="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => props.onAskQuestion(`Show the top 10 tables or largest records in ${s().database_name}`)}
+                          class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-xs font-medium text-slate-700 transition cursor-pointer"
+                        >
+                          Explore {s().database_name} data →
+                        </button>
+                      </div>
+                    </div>
+                  }
+                >
+                  <AutoChart config={revenueChartConfig()} heightClass="h-72" />
+                </Show>
               </div>
 
               <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-col">

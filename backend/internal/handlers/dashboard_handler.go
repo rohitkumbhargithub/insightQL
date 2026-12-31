@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"insightql/backend/internal/database"
 	"insightql/backend/internal/middleware"
 	"insightql/backend/internal/services"
 	"insightql/backend/internal/utils"
@@ -12,17 +13,19 @@ import (
 // DashboardHandler serves dashboard KPIs and query history.
 type DashboardHandler struct {
 	history *services.HistoryService
+	pools   *database.DBPools
 }
 
 // NewDashboardHandler creates a DashboardHandler.
-func NewDashboardHandler(history *services.HistoryService) *DashboardHandler {
-	return &DashboardHandler{history: history}
+func NewDashboardHandler(history *services.HistoryService, pools *database.DBPools) *DashboardHandler {
+	return &DashboardHandler{history: history, pools: pools}
 }
 
 // GetSummary handles GET /api/dashboard/summary.
 func (h *DashboardHandler) GetSummary(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.GetUserID(r.Context())
-	summary, err := h.history.GetDashboardSummary(r.Context(), userID)
+	var targetPool = h.pools.GetTargetPool()
+	summary, err := h.history.GetDashboardSummary(r.Context(), userID, targetPool)
 	if err != nil {
 		utils.WriteError(w, http.StatusInternalServerError, "Failed to load dashboard summary")
 		return
