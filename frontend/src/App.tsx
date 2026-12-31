@@ -1,4 +1,5 @@
 import { createSignal, For, onMount, Show } from 'solid-js';
+import ProductTour, { type TourTab } from './components/ProductTour';
 import AIQueryWorkspace from './pages/AIQueryWorkspace';
 import AnalyticsDashboard from './pages/AnalyticsDashboard';
 import LoginPage from './pages/LoginPage';
@@ -35,8 +36,25 @@ export default function App() {
   const [databases, setDatabases] = createSignal<SavedDatabase[]>([]);
   const [dbVersion, setDbVersion] = createSignal(0);
   const [switchingDb, setSwitchingDb] = createSignal(false);
+  const [tourOpen, setTourOpen] = createSignal(false);
   const [pendingQuestion, setPendingQuestion] = createSignal<string | undefined>(undefined);
   const [pendingSQL, setPendingSQL] = createSignal<string | undefined>(undefined);
+
+  const TOUR_SEEN_KEY = 'insightql_tour_seen';
+
+  const maybeOpenTour = () => {
+    if (!localStorage.getItem(TOUR_SEEN_KEY)) {
+      setTourOpen(true);
+    }
+  };
+
+  const closeTour = (goToWorkspace = false) => {
+    localStorage.setItem(TOUR_SEEN_KEY, '1');
+    setTourOpen(false);
+    if (goToWorkspace) {
+      setActiveTab('workspace');
+    }
+  };
 
   const loadDatabases = async () => {
     try {
@@ -67,6 +85,7 @@ export default function App() {
         const me = await fetchCurrentUser();
         setUser(me);
         void loadDatabases();
+        maybeOpenTour();
       } catch {
         clearAuthToken();
         setUser(null);
@@ -121,6 +140,7 @@ export default function App() {
             onAuthenticated={(u) => {
               setUser(u);
               void loadDatabases();
+              maybeOpenTour();
             }}
           />
         }
@@ -145,6 +165,7 @@ export default function App() {
                     {(item) => (
                       <button
                         type="button"
+                        data-tour={`nav-${item.id}`}
                         onClick={() => setActiveTab(item.id)}
                         class={`w-full text-left px-3 py-2 rounded-lg transition cursor-pointer ${
                           activeTab() === item.id
@@ -156,13 +177,23 @@ export default function App() {
                       </button>
                     )}
                   </For>
+                  <button
+                    type="button"
+                    onClick={() => setTourOpen(true)}
+                    class="w-full text-left px-3 py-2 mt-2 rounded-lg border border-indigo-100 bg-indigo-50/40 text-indigo-700 hover:bg-indigo-50 text-xs font-semibold transition cursor-pointer"
+                  >
+                    Take Product Tour
+                  </button>
                 </nav>
               </div>
 
               <div class="space-y-2.5 pt-4">
                 {/* Active Database Switcher */}
                 <Show when={databases().length > 0}>
-                  <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
+                  <div
+                    data-tour="nav-db-switcher"
+                    class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5"
+                  >
                     <label class="font-semibold text-slate-700 block">Active Database</label>
                     <select
                       disabled={switchingDb()}
@@ -269,6 +300,12 @@ export default function App() {
                 />
               </Show>
             </main>
+
+            <ProductTour
+              open={tourOpen()}
+              onNavigateTab={(tab: TourTab) => setActiveTab(tab)}
+              onClose={(goToWorkspace) => closeTour(goToWorkspace)}
+            />
           </div>
         )}
       </Show>

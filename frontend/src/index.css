@@ -1,1 +1,29 @@
 @import "tailwindcss";
+
+@keyframes tour-arrow-nudge {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(-6px);
+  }
+}
+
+@keyframes tour-card-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.animate-tour-arrow {
+  animation: tour-arrow-nudge 1.2s ease-in-out infinite;
+}
+
+.animate-tour-card {
+  animation: tour-card-in 0.22s ease-out;
+}
