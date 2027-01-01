@@ -78,14 +78,20 @@ func (s *AuthService) EnsureSchemaAndDemoUser(ctx context.Context) error {
 		return err
 	}
 	if !exists {
-		_, _, err = s.Register(ctx, DemoUserName, DemoUserEmail, DemoUserPassword)
+		_, _, err = s.createUserWithRole(ctx, DemoUserName, DemoUserEmail, DemoUserPassword, "admin")
 		return err
 	}
-	return nil
+	// Ensure Demo Analyst always has admin role so portfolio reviewers can test all features
+	_, err = s.appPool.Exec(ctx, "UPDATE users SET role = 'admin' WHERE email = $1 AND role <> 'admin'", DemoUserEmail)
+	return err
 }
 
-// Register creates a new user and returns the user + signed JWT.
+// Register creates a new viewer user and returns the user + signed JWT.
 func (s *AuthService) Register(ctx context.Context, name, email, password string) (*User, string, error) {
+	return s.createUserWithRole(ctx, name, email, password, "viewer")
+}
+
+func (s *AuthService) createUserWithRole(ctx context.Context, name, email, password, role string) (*User, string, error) {
 	cleanName := strings.TrimSpace(name)
 	cleanEmail := strings.ToLower(strings.TrimSpace(email))
 	if cleanName == "" || cleanEmail == "" || len(password) < 6 {
@@ -100,10 +106,10 @@ func (s *AuthService) Register(ctx context.Context, name, email, password string
 	var u User
 	query := `
 		INSERT INTO users (name, email, password_hash, role)
-		VALUES ($1, $2, $3, 'analyst')
+		VALUES ($1, $2, $3, $4)
 		RETURNING id, name, email, role, created_at
 	`
-	if err := s.appPool.QueryRow(ctx, query, cleanName, cleanEmail, string(hash)).Scan(
+	if err := s.appPool.QueryRow(ctx, query, cleanName, cleanEmail, string(hash), role).Scan(
 		&u.ID, &u.Name, &u.Email, &u.Role, &u.CreatedAt,
 	); err != nil {
 		if strings.Contains(err.Error(), "duplicate key") {
@@ -117,6 +123,42 @@ func (s *AuthService) Register(ctx context.Context, name, email, password string
 		return nil, "", err
 	}
 	return &u, token, nil
+}
+
+// ListUsers returns all registered users for admin role management.
+func (s *AuthService) ListUsers(ctx context.Context) ([]User, error) {
+	rows, err := s.appPool.Query(ctx, `SELECT id, name, email, role, created_at FROM users ORDER BY id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	users := make([]User, 0)
+	for rows.Next() {
+		var u User
+		if err := rows.Scan(&u.ID, &u.Name, &u.Email, &u.Role, &u.CreatedAt); err != nil {
+			return nil, err
+		}
+		users = append(users, u)
+	}
+	return users, rows.Err()
+}
+
+// UpdateUserRole promotes or demotes a user between 'admin' and 'viewer'.
+func (s *AuthService) UpdateUserRole(ctx context.Context, userID int, role string) (*User, error) {
+	cleanRole := strings.ToLower(strings.TrimSpace(role))
+	if cleanRole != "admin" && cleanRole != "viewer" {
+		return nil, fmt.Errorf("invalid role %q (must be 'admin' or 'viewer')", role)
+	}
+	var u User
+	err := s.appPool.QueryRow(ctx, `
+		UPDATE users SET role = $1 WHERE id = $2
+		RETURNING id, name, email, role, created_at
+	`, cleanRole, userID).Scan(&u.ID, &u.Name, &u.Email, &u.Role, &u.CreatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("user not found")
+	}
+	return &u, nil
 }
 
 // Login verifies email/password and returns the user + signed JWT.
@@ -196,11 +238,11 @@ func (s *AuthService) GenerateToken(u *User) (string, error) {
 	return signingInput + "." + sigB64, nil
 }
 
-// VerifyToken validates an HS256 JWT and returns the user ID.
-func (s *AuthService) VerifyToken(tokenStr string) (int, error) {
+// VerifyToken validates an HS256 JWT and returns the user ID and role.
+func (s *AuthService) VerifyToken(tokenStr string) (int, string, error) {
 	parts := strings.Split(tokenStr, ".")
 	if len(parts) != 3 {
-		return 0, fmt.Errorf("invalid token format")
+		return 0, "", fmt.Errorf("invalid token format")
 	}
 
 	signingInput := parts[0] + "." + parts[1]
@@ -210,23 +252,23 @@ func (s *AuthService) VerifyToken(tokenStr string) (int, error) {
 
 	actualSig, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil || !hmac.Equal(expectedSig, actualSig) {
-		return 0, fmt.Errorf("invalid token signature")
+		return 0, "", fmt.Errorf("invalid token signature")
 	}
 
 	payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return 0, fmt.Errorf("invalid token payload")
+		return 0, "", fmt.Errorf("invalid token payload")
 	}
 
 	var claims jwtClaims
 	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
-		return 0, fmt.Errorf("invalid token claims")
+		return 0, "", fmt.Errorf("invalid token claims")
 	}
 	if time.Now().Unix() > claims.Exp {
-		return 0, fmt.Errorf("token expired")
+		return 0, "", fmt.Errorf("token expired")
 	}
 	if claims.UserID <= 0 {
-		return 0, fmt.Errorf("invalid subject")
+		return 0, "", fmt.Errorf("invalid subject")
 	}
-	return claims.UserID, nil
+	return claims.UserID, claims.Role, nil
 }

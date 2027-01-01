@@ -15,15 +15,15 @@ func TestJWTGenerateAndVerify(t *testing.T) {
 		t.Fatalf("failed to generate token: %v", err)
 	}
 
-	gotID, err := svc.VerifyToken(token)
+	gotID, gotRole, err := svc.VerifyToken(token)
 	if err != nil {
 		t.Fatalf("failed to verify token: %v", err)
 	}
-	if gotID != 42 {
-		t.Fatalf("expected user ID 42, got %d", gotID)
+	if gotID != 42 || gotRole != "analyst" {
+		t.Fatalf("expected user ID 42 and role analyst, got %d / %s", gotID, gotRole)
 	}
 
-	if _, err := svc.VerifyToken(token + "tampered"); err == nil {
+	if _, _, err := svc.VerifyToken(token + "tampered"); err == nil {
 		t.Fatal("expected tampered token to fail verification")
 	}
 }

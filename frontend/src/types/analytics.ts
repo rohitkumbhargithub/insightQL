@@ -139,6 +139,31 @@ export interface SavedDatabase {
   created_at: string;
 }
 
+export interface ScheduledReport {
+  id: number;
+  user_id: number;
+  title: string;
+  sql_query: string;
+  schedule_interval: '5m' | 'hourly' | 'daily';
+  webhook_url?: string;
+  is_active: boolean;
+  last_run_at?: string;
+  next_run_at: string;
+  created_at: string;
+}
+
+export interface ReportRun {
+  id: number;
+  report_id: number;
+  status: string;
+  row_count: number;
+  execution_time_ms: number;
+  sample_rows: Record<string, unknown>[];
+  webhook_status?: string;
+  error_message?: string;
+  ran_at: string;
+}
+
 export interface PinnedChartLive {
   id: number;
   title: string;

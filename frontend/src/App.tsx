@@ -4,6 +4,7 @@ import AIQueryWorkspace from './pages/AIQueryWorkspace';
 import AnalyticsDashboard from './pages/AnalyticsDashboard';
 import LoginPage from './pages/LoginPage';
 import QueryHistory from './pages/QueryHistory';
+import ScheduledReports from './pages/ScheduledReports';
 import SchemaExplorer from './pages/SchemaExplorer';
 import SettingsPage from './pages/SettingsPage';
 import {
@@ -17,13 +18,14 @@ import {
 import type { SavedDatabase, User } from './types/analytics';
 import type { HealthResponse } from './types/schema';
 
-type NavTab = 'dashboard' | 'workspace' | 'schema' | 'history' | 'settings';
+type NavTab = 'dashboard' | 'workspace' | 'schema' | 'history' | 'reports' | 'settings';
 
 const NAV_ITEMS: { id: NavTab; label: string }[] = [
   { id: 'dashboard', label: 'Analytics Dashboard' },
   { id: 'workspace', label: 'AI Query Workspace' },
   { id: 'schema', label: 'Schema Explorer' },
   { id: 'history', label: 'Query History' },
+  { id: 'reports', label: 'Scheduled Reports' },
   { id: 'settings', label: 'Settings' },
 ];
 
@@ -196,7 +198,8 @@ export default function App() {
                   >
                     <label class="font-semibold text-slate-700 block">Active Database</label>
                     <select
-                      disabled={switchingDb()}
+                      disabled={switchingDb() || currentUser().role !== 'admin'}
+                      title={currentUser().role !== 'admin' ? 'Admin role required to switch database' : ''}
                       value={databases().find((d) => d.is_active)?.id ?? ''}
                       onChange={(e) => {
                         const id = Number(e.currentTarget.value);
@@ -218,7 +221,18 @@ export default function App() {
                 {/* User Profile Card */}
                 <div class="p-3 rounded-xl bg-indigo-50/60 border border-indigo-100 text-xs flex items-center justify-between gap-2">
                   <div class="min-w-0">
-                    <div class="font-semibold text-slate-800 truncate">{currentUser().name}</div>
+                    <div class="flex items-center gap-1.5">
+                      <span class="font-semibold text-slate-800 truncate">{currentUser().name}</span>
+                      <span
+                        class={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                          currentUser().role === 'admin'
+                            ? 'bg-purple-100 text-purple-700'
+                            : 'bg-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {currentUser().role}
+                      </span>
+                    </div>
                     <div class="text-[11px] text-slate-500 truncate">{currentUser().email}</div>
                   </div>
                   <button
@@ -290,8 +304,12 @@ export default function App() {
               <Show when={activeTab() === 'history'}>
                 <QueryHistory onRerun={openWorkspaceWithRerun} />
               </Show>
+              <Show when={activeTab() === 'reports'}>
+                <ScheduledReports userRole={currentUser().role} />
+              </Show>
               <Show when={activeTab() === 'settings'}>
                 <SettingsPage
+                  userRole={currentUser().role}
                   onDatabaseChanged={() => {
                     void loadDatabases();
                     void checkHealth();

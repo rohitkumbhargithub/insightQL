@@ -21,10 +21,13 @@ var AllowedTables = []string{
 
 // internalExcludedTables are never exposed to the AI agent or Schema Explorer.
 var internalExcludedTables = map[string]bool{
-	"users":         true,
-	"query_history": true,
-	"pinned_charts": true,
-	"app_settings":  true,
+	"users":                true,
+	"query_history":        true,
+	"pinned_charts":        true,
+	"app_settings":         true,
+	"database_connections": true,
+	"scheduled_reports":    true,
+	"report_runs":          true,
 }
 
 // ColumnInfo describes a single database column.

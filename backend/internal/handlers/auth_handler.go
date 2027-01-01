@@ -3,6 +3,9 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
+
+	"github.com/go-chi/chi/v5"
 
 	"insightql/backend/internal/middleware"
 	"insightql/backend/internal/services"
@@ -86,4 +89,36 @@ func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 	utils.WriteJSON(w, http.StatusOK, map[string]any{
 		"user": user,
 	})
+}
+
+// ListUsers handles GET /api/admin/users (admin only).
+func (h *AuthHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
+	users, err := h.auth.ListUsers(r.Context())
+	if err != nil {
+		utils.WriteError(w, http.StatusInternalServerError, "Failed to list users")
+		return
+	}
+	utils.WriteJSON(w, http.StatusOK, map[string]any{"users": users})
+}
+
+// UpdateUserRole handles PUT /api/admin/users/{id}/role (admin only).
+func (h *AuthHandler) UpdateUserRole(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(chi.URLParam(r, "id"))
+	if err != nil || id <= 0 {
+		utils.WriteError(w, http.StatusBadRequest, "Invalid user ID")
+		return
+	}
+	var req struct {
+		Role string `json:"role"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		utils.WriteError(w, http.StatusBadRequest, "Invalid JSON request body")
+		return
+	}
+	updated, err := h.auth.UpdateUserRole(r.Context(), id, req.Role)
+	if err != nil {
+		utils.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	utils.WriteJSON(w, http.StatusOK, map[string]any{"user": updated})
 }

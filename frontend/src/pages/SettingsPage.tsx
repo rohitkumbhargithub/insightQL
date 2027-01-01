@@ -4,15 +4,18 @@ import {
   activateDatabase,
   addDatabase,
   deleteDatabase,
+  fetchAdminUsers,
   fetchDatabases,
   fetchHealth,
   fetchSettings,
   updateSettings,
+  updateUserRole,
 } from '../services/api';
-import type { SavedDatabase, SettingsInfo } from '../types/analytics';
+import type { SavedDatabase, SettingsInfo, User } from '../types/analytics';
 import type { HealthResponse } from '../types/schema';
 
 interface SettingsPageProps {
+  userRole: string;
   onDatabaseChanged?: () => void;
 }
 
@@ -20,6 +23,8 @@ export default function SettingsPage(props: SettingsPageProps) {
   const [settings, setSettings] = createSignal<SettingsInfo | null>(null);
   const [health, setHealth] = createSignal<HealthResponse | null>(null);
   const [databases, setDatabases] = createSignal<SavedDatabase[]>([]);
+  const [users, setUsers] = createSignal<User[]>([]);
+  const isAdmin = () => props.userRole === 'admin';
   const [newLabel, setNewLabel] = createSignal('');
   const [newDbUrl, setNewDbUrl] = createSignal('');
   const [addingDb, setAddingDb] = createSignal(false);
@@ -52,10 +57,26 @@ export default function SettingsPage(props: SettingsPageProps) {
       setAiModel(s.ai_model);
       setTimeoutMs(s.query_timeout_ms);
       setMaxRows(s.max_query_rows);
+      if (isAdmin()) {
+        const userList = await fetchAdminUsers();
+        setUsers(userList);
+      }
     } catch (err) {
       setError(extractErr(err));
     }
   });
+
+  const handleRoleChange = async (userId: number, nextRole: 'admin' | 'viewer') => {
+    setError(null);
+    setSavedMsg(null);
+    try {
+      const updated = await updateUserRole(userId, nextRole);
+      setUsers((prev) => prev.map((u) => (u.id === userId ? updated : u)));
+      setSavedMsg(`Updated ${updated.email} role to ${updated.role}`);
+    } catch (err) {
+      setError(extractErr(err));
+    }
+  };
 
   const handleAddDatabase = async (e: Event) => {
     e.preventDefault();
@@ -140,6 +161,12 @@ export default function SettingsPage(props: SettingsPageProps) {
         </p>
       </header>
 
+      <Show when={!isAdmin()}>
+        <div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+          <strong>Viewer Mode:</strong> Settings, Database Connections, and User Roles are read-only. Sign in as an <strong>Admin</strong> to make changes.
+        </div>
+      </Show>
+
       <Show when={error()}>
         {(err) => (
           <div class="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm">
@@ -189,7 +216,7 @@ export default function SettingsPage(props: SettingsPageProps) {
                 </div>
 
                 <div class="flex items-center gap-2">
-                  <Show when={!db.is_active}>
+                  <Show when={!db.is_active && isAdmin()}>
                     <button
                       type="button"
                       onClick={() => void handleActivateDatabase(db.id)}
@@ -211,37 +238,66 @@ export default function SettingsPage(props: SettingsPageProps) {
           </For>
         </div>
 
-        {/* Add New Database Form */}
-        <form onSubmit={(e) => void handleAddDatabase(e)} class="pt-3 border-t border-slate-100 space-y-3">
-          <h4 class="text-xs font-semibold text-slate-700">Add New Database Connection</h4>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <input
-              type="text"
-              value={newLabel()}
-              onInput={(e) => setNewLabel(e.currentTarget.value)}
-              placeholder="Label (e.g., Metalman Prod)"
-              class="px-3 py-2 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-            <input
-              type="password"
-              required
-              value={newDbUrl()}
-              onInput={(e) => setNewDbUrl(e.currentTarget.value)}
-              placeholder="postgres://postgres:pass@localhost:5432/metalman?sslmode=disable"
-              class="sm:col-span-2 px-3 py-2 rounded-lg border border-slate-200 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-          </div>
-          <div class="flex justify-end">
-            <button
-              type="submit"
-              disabled={addingDb()}
-              class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-medium transition cursor-pointer"
-            >
-              {addingDb() ? 'Testing & Saving...' : 'Test, Encrypt & Add Database'}
-            </button>
-          </div>
-        </form>
+        {/* Add New Database Form (Admin Only) */}
+        <Show when={isAdmin()}>
+          <form onSubmit={(e) => void handleAddDatabase(e)} class="pt-3 border-t border-slate-100 space-y-3">
+            <h4 class="text-xs font-semibold text-slate-700">Add New Database Connection</h4>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input
+                type="text"
+                value={newLabel()}
+                onInput={(e) => setNewLabel(e.currentTarget.value)}
+                placeholder="Label (e.g., Metalman Prod)"
+                class="px-3 py-2 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+              <input
+                type="password"
+                required
+                value={newDbUrl()}
+                onInput={(e) => setNewDbUrl(e.currentTarget.value)}
+                placeholder="postgres://postgres:pass@localhost:5432/metalman?sslmode=disable"
+                class="sm:col-span-2 px-3 py-2 rounded-lg border border-slate-200 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+            <div class="flex justify-end">
+              <button
+                type="submit"
+                disabled={addingDb()}
+                class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-medium transition cursor-pointer"
+              >
+                {addingDb() ? 'Testing & Saving...' : 'Test, Encrypt & Add Database'}
+              </button>
+            </div>
+          </form>
+        </Show>
       </section>
+
+      {/* User Role Management (Admin Only) */}
+      <Show when={isAdmin() && users().length > 0}>
+        <section class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3">
+          <h3 class="text-sm font-semibold text-slate-800">User Role Management (RBAC)</h3>
+          <div class="divide-y divide-slate-100">
+            <For each={users()}>
+              {(u) => (
+                <div class="py-2.5 flex items-center justify-between gap-3 text-xs">
+                  <div>
+                    <span class="font-semibold text-slate-800">{u.name}</span>
+                    <span class="text-slate-500 ml-2">{u.email}</span>
+                  </div>
+                  <select
+                    value={u.role}
+                    onChange={(e) => void handleRoleChange(u.id, e.currentTarget.value as 'admin' | 'viewer')}
+                    class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white font-medium text-slate-700"
+                  >
+                    <option value="admin">Admin</option>
+                    <option value="viewer">Viewer</option>
+                  </select>
+                </div>
+              )}
+            </For>
+          </div>
+        </section>
+      </Show>
 
       {/* AI Provider & Guardrails */}
       <Show when={settings()}>
@@ -328,15 +384,17 @@ export default function SettingsPage(props: SettingsPageProps) {
               </div>
             </section>
 
-            <div class="flex justify-end">
-              <button
-                type="submit"
-                disabled={saving()}
-                class="px-5 py-2.5 rounded-lg bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 disabled:opacity-50 text-white text-sm font-medium transition cursor-pointer"
-              >
-                {saving() ? 'Encrypting & Saving...' : 'Save AI & Guardrail Settings'}
-              </button>
-            </div>
+            <Show when={isAdmin()}>
+              <div class="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={saving()}
+                  class="px-5 py-2.5 rounded-lg bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 disabled:opacity-50 text-white text-sm font-medium transition cursor-pointer"
+                >
+                  {saving() ? 'Encrypting & Saving...' : 'Save AI & Guardrail Settings'}
+                </button>
+              </div>
+            </Show>
           </form>
         )}
       </Show>

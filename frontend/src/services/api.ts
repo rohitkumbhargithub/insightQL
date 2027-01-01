@@ -8,7 +8,9 @@ import type {
   ExplainResult,
   PinnedChartLive,
   QueryHistoryItem,
+  ReportRun,
   SavedDatabase,
+  ScheduledReport,
   SemanticMetric,
   SettingsInfo,
   SQLExecuteResponse,
@@ -274,4 +276,47 @@ export async function activateDatabase(id: number): Promise<SavedDatabase[]> {
 export async function deleteDatabase(id: number): Promise<SavedDatabase[]> {
   const { data } = await apiClient.delete<{ databases: SavedDatabase[] }>(`/api/databases/${id}`);
   return data.databases;
+}
+
+// ============================================================
+// Admin User Roles & Scheduled Reports
+// ============================================================
+
+export async function fetchAdminUsers(): Promise<User[]> {
+  const { data } = await apiClient.get<{ users: User[] }>('/api/admin/users');
+  return data.users;
+}
+
+export async function updateUserRole(id: number, role: 'admin' | 'viewer'): Promise<User> {
+  const { data } = await apiClient.put<{ user: User }>(`/api/admin/users/${id}/role`, { role });
+  return data.user;
+}
+
+export async function fetchReports(): Promise<ScheduledReport[]> {
+  const { data } = await apiClient.get<{ reports: ScheduledReport[] }>('/api/reports');
+  return data.reports;
+}
+
+export async function createReport(payload: {
+  title: string;
+  sql_query: string;
+  schedule_interval: '5m' | 'hourly' | 'daily';
+  webhook_url?: string;
+}): Promise<ScheduledReport> {
+  const { data } = await apiClient.post<{ report: ScheduledReport }>('/api/reports', payload);
+  return data.report;
+}
+
+export async function deleteReport(id: number): Promise<void> {
+  await apiClient.delete(`/api/reports/${id}`);
+}
+
+export async function runReportNow(id: number): Promise<ReportRun> {
+  const { data } = await apiClient.post<{ run: ReportRun }>(`/api/reports/${id}/run`);
+  return data.run;
+}
+
+export async function fetchReportRuns(id: number): Promise<ReportRun[]> {
+  const { data } = await apiClient.get<{ runs: ReportRun[] }>(`/api/reports/${id}/runs`);
+  return data.runs;
 }

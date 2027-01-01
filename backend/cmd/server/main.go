@@ -84,12 +84,18 @@ func main() {
 	}
 
 	pinnedChartService := services.NewPinnedChartService(pools.AppPool, sqlValidator, queryExecutor)
+	reportScheduler := services.NewReportScheduler(pools.AppPool, sqlValidator, queryExecutor)
+	if err := reportScheduler.EnsureTables(ctx); err != nil {
+		log.Fatalf("Report scheduler initialization error: %v", err)
+	}
+	reportScheduler.StartScheduler(ctx)
 
 	schemaHandler := handlers.NewSchemaHandler(schemaService)
 	sqlHandler := handlers.NewSQLHandler(sqlValidator, queryExecutor, historyService)
 	dashboardHandler := handlers.NewDashboardHandler(historyService, pools)
 	authHandler := handlers.NewAuthHandler(authService)
 	pinnedChartHandler := handlers.NewPinnedChartHandler(pinnedChartService)
+	reportHandler := handlers.NewReportHandler(reportScheduler)
 	toolRegistry := ai.NewToolRegistry(schemaService, sqlValidator, queryExecutor)
 	aiHandler := handlers.NewAIHandler(cfg, toolRegistry, historyService)
 
@@ -143,108 +149,14 @@ func main() {
 			protected.Delete("/dashboard/pinned-charts/{id}", pinnedChartHandler.Delete)
 			protected.Get("/query-history", dashboardHandler.GetHistory)
 			protected.Delete("/query-history", dashboardHandler.ClearHistory)
+			protected.Get("/reports", reportHandler.List)
+			protected.Get("/reports/{id}/runs", reportHandler.ListRuns)
 			protected.Get("/databases", func(w http.ResponseWriter, req *http.Request) {
 				list, err := settingsStore.ListDatabases(req.Context())
 				if err != nil {
 					utils.WriteError(w, http.StatusInternalServerError, "Failed to list saved databases")
 					return
 				}
-				utils.WriteJSON(w, http.StatusOK, map[string]any{"databases": list})
-			})
-			protected.Post("/databases", func(w http.ResponseWriter, req *http.Request) {
-				var body struct {
-					Label       string `json:"label"`
-					DatabaseURL string `json:"database_url"`
-					Activate    *bool  `json:"activate"`
-				}
-				if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-					utils.WriteError(w, http.StatusBadRequest, "Invalid JSON request body")
-					return
-				}
-				if body.DatabaseURL == "" {
-					utils.WriteError(w, http.StatusBadRequest, "database_url is required")
-					return
-				}
-
-				activate := true
-				if body.Activate != nil {
-					activate = *body.Activate
-				}
-
-				// Test connection before saving
-				newPool, err := pools.SwapTargetPool(req.Context(), body.DatabaseURL)
-				if err != nil {
-					utils.WriteError(w, http.StatusBadRequest, err.Error())
-					return
-				}
-				dbName, _ := pools.GetDatabaseName(req.Context())
-				if dbName == "" {
-					dbName = "custom_db"
-				}
-
-				rec, err := settingsStore.AddDatabase(req.Context(), body.Label, dbName, body.DatabaseURL, activate)
-				if err != nil {
-					utils.WriteError(w, http.StatusInternalServerError, "Failed to save database connection")
-					return
-				}
-				if activate {
-					activeTargetURL = body.DatabaseURL
-					schemaService.SetPool(newPool)
-					queryExecutor.SetPool(newPool)
-					if discovered, err := schemaService.DiscoverPublicTables(req.Context()); err == nil && len(discovered) > 0 {
-						sqlValidator.RefreshAllowlist(discovered)
-					}
-				}
-				list, _ := settingsStore.ListDatabases(req.Context())
-				utils.WriteJSON(w, http.StatusCreated, map[string]any{
-					"database":  rec,
-					"databases": list,
-				})
-			})
-			protected.Post("/databases/{id}/activate", func(w http.ResponseWriter, req *http.Request) {
-				id, err := strconv.Atoi(chi.URLParam(req, "id"))
-				if err != nil || id <= 0 {
-					utils.WriteError(w, http.StatusBadRequest, "Invalid database ID")
-					return
-				}
-				rawURL, _, err := settingsStore.GetDatabaseURL(req.Context(), id)
-				if err != nil {
-					utils.WriteError(w, http.StatusNotFound, err.Error())
-					return
-				}
-				newPool, err := pools.SwapTargetPool(req.Context(), rawURL)
-				if err != nil {
-					utils.WriteError(w, http.StatusBadRequest, err.Error())
-					return
-				}
-				if err := settingsStore.SetActiveDatabase(req.Context(), id); err != nil {
-					utils.WriteError(w, http.StatusInternalServerError, "Failed to mark database active")
-					return
-				}
-				activeTargetURL = rawURL
-				schemaService.SetPool(newPool)
-				queryExecutor.SetPool(newPool)
-				if discovered, err := schemaService.DiscoverPublicTables(req.Context()); err == nil && len(discovered) > 0 {
-					sqlValidator.RefreshAllowlist(discovered)
-				}
-				dbName, _ := pools.GetDatabaseName(req.Context())
-				list, _ := settingsStore.ListDatabases(req.Context())
-				utils.WriteJSON(w, http.StatusOK, map[string]any{
-					"active_database": dbName,
-					"databases":       list,
-				})
-			})
-			protected.Delete("/databases/{id}", func(w http.ResponseWriter, req *http.Request) {
-				id, err := strconv.Atoi(chi.URLParam(req, "id"))
-				if err != nil || id <= 0 {
-					utils.WriteError(w, http.StatusBadRequest, "Invalid database ID")
-					return
-				}
-				if err := settingsStore.DeleteDatabase(req.Context(), id); err != nil {
-					utils.WriteError(w, http.StatusBadRequest, err.Error())
-					return
-				}
-				list, _ := settingsStore.ListDatabases(req.Context())
 				utils.WriteJSON(w, http.StatusOK, map[string]any{"databases": list})
 			})
 			protected.Get("/settings", func(w http.ResponseWriter, req *http.Request) {
@@ -264,75 +176,182 @@ func main() {
 					"masked_openai_key": services.MaskSecret(openAIKey),
 				})
 			})
-			protected.Put("/settings", func(w http.ResponseWriter, req *http.Request) {
-				var body struct {
-					AIProvider     string `json:"ai_provider"`
-					AIModel        string `json:"ai_model"`
-					QueryTimeoutMs int    `json:"query_timeout_ms"`
-					MaxQueryRows   int    `json:"max_query_rows"`
-					DatabaseURL    string `json:"database_url"`
-					GeminiAPIKey   string `json:"gemini_api_key"`
-					OpenAIAPIKey   string `json:"openai_api_key"`
-				}
-				if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-					utils.WriteError(w, http.StatusBadRequest, "Invalid JSON request body")
-					return
-				}
 
-				// If a new Database URL is provided, test & swap pool before saving
-				if body.DatabaseURL != "" {
+			// Admin-only routes (Settings, Database Connections, User Roles, Scheduled Reports)
+			protected.Group(func(admin chi.Router) {
+				admin.Use(middleware.RequireAdmin)
+
+				admin.Get("/admin/users", authHandler.ListUsers)
+				admin.Put("/admin/users/{id}/role", authHandler.UpdateUserRole)
+
+				admin.Post("/reports", reportHandler.Create)
+				admin.Delete("/reports/{id}", reportHandler.Delete)
+				admin.Post("/reports/{id}/run", reportHandler.RunNow)
+
+				admin.Post("/databases", func(w http.ResponseWriter, req *http.Request) {
+					var body struct {
+						Label       string `json:"label"`
+						DatabaseURL string `json:"database_url"`
+						Activate    *bool  `json:"activate"`
+					}
+					if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+						utils.WriteError(w, http.StatusBadRequest, "Invalid JSON request body")
+						return
+					}
+					if body.DatabaseURL == "" {
+						utils.WriteError(w, http.StatusBadRequest, "database_url is required")
+						return
+					}
+
+					activate := true
+					if body.Activate != nil {
+						activate = *body.Activate
+					}
+
 					newPool, err := pools.SwapTargetPool(req.Context(), body.DatabaseURL)
 					if err != nil {
 						utils.WriteError(w, http.StatusBadRequest, err.Error())
 						return
 					}
-					if err := settingsStore.SetEncrypted(req.Context(), "target_database_url", body.DatabaseURL); err != nil {
-						utils.WriteError(w, http.StatusInternalServerError, "Failed to encrypt and save database URL")
+					dbName, _ := pools.GetDatabaseName(req.Context())
+					if dbName == "" {
+						dbName = "custom_db"
+					}
+
+					rec, err := settingsStore.AddDatabase(req.Context(), body.Label, dbName, body.DatabaseURL, activate)
+					if err != nil {
+						utils.WriteError(w, http.StatusInternalServerError, "Failed to save database connection")
 						return
 					}
-					activeTargetURL = body.DatabaseURL
+					if activate {
+						activeTargetURL = body.DatabaseURL
+						schemaService.SetPool(newPool)
+						queryExecutor.SetPool(newPool)
+						if discovered, err := schemaService.DiscoverPublicTables(req.Context()); err == nil && len(discovered) > 0 {
+							sqlValidator.RefreshAllowlist(discovered)
+						}
+					}
+					list, _ := settingsStore.ListDatabases(req.Context())
+					utils.WriteJSON(w, http.StatusCreated, map[string]any{
+						"database":  rec,
+						"databases": list,
+					})
+				})
+				admin.Post("/databases/{id}/activate", func(w http.ResponseWriter, req *http.Request) {
+					id, err := strconv.Atoi(chi.URLParam(req, "id"))
+					if err != nil || id <= 0 {
+						utils.WriteError(w, http.StatusBadRequest, "Invalid database ID")
+						return
+					}
+					rawURL, _, err := settingsStore.GetDatabaseURL(req.Context(), id)
+					if err != nil {
+						utils.WriteError(w, http.StatusNotFound, err.Error())
+						return
+					}
+					newPool, err := pools.SwapTargetPool(req.Context(), rawURL)
+					if err != nil {
+						utils.WriteError(w, http.StatusBadRequest, err.Error())
+						return
+					}
+					if err := settingsStore.SetActiveDatabase(req.Context(), id); err != nil {
+						utils.WriteError(w, http.StatusInternalServerError, "Failed to mark database active")
+						return
+					}
+					activeTargetURL = rawURL
 					schemaService.SetPool(newPool)
 					queryExecutor.SetPool(newPool)
 					if discovered, err := schemaService.DiscoverPublicTables(req.Context()); err == nil && len(discovered) > 0 {
 						sqlValidator.RefreshAllowlist(discovered)
 					}
-				}
-
-				if body.GeminiAPIKey != "" {
-					if err := settingsStore.SetEncrypted(req.Context(), "gemini_api_key", body.GeminiAPIKey); err != nil {
-						utils.WriteError(w, http.StatusInternalServerError, "Failed to encrypt and save Gemini API key")
+					dbName, _ := pools.GetDatabaseName(req.Context())
+					list, _ := settingsStore.ListDatabases(req.Context())
+					utils.WriteJSON(w, http.StatusOK, map[string]any{
+						"active_database": dbName,
+						"databases":       list,
+					})
+				})
+				admin.Delete("/databases/{id}", func(w http.ResponseWriter, req *http.Request) {
+					id, err := strconv.Atoi(chi.URLParam(req, "id"))
+					if err != nil || id <= 0 {
+						utils.WriteError(w, http.StatusBadRequest, "Invalid database ID")
 						return
 					}
-				}
-				if body.OpenAIAPIKey != "" {
-					if err := settingsStore.SetEncrypted(req.Context(), "openai_api_key", body.OpenAIAPIKey); err != nil {
-						utils.WriteError(w, http.StatusInternalServerError, "Failed to encrypt and save OpenAI API key")
+					if err := settingsStore.DeleteDatabase(req.Context(), id); err != nil {
+						utils.WriteError(w, http.StatusBadRequest, err.Error())
 						return
 					}
-				}
-				cfg.SetAIKeys(body.GeminiAPIKey, body.OpenAIAPIKey)
+					list, _ := settingsStore.ListDatabases(req.Context())
+					utils.WriteJSON(w, http.StatusOK, map[string]any{"databases": list})
+				})
+				admin.Put("/settings", func(w http.ResponseWriter, req *http.Request) {
+					var body struct {
+						AIProvider     string `json:"ai_provider"`
+						AIModel        string `json:"ai_model"`
+						QueryTimeoutMs int    `json:"query_timeout_ms"`
+						MaxQueryRows   int    `json:"max_query_rows"`
+						DatabaseURL    string `json:"database_url"`
+						GeminiAPIKey   string `json:"gemini_api_key"`
+						OpenAIAPIKey   string `json:"openai_api_key"`
+					}
+					if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+						utils.WriteError(w, http.StatusBadRequest, "Invalid JSON request body")
+						return
+					}
 
-				if err := cfg.UpdateRuntime(body.AIProvider, body.AIModel, body.QueryTimeoutMs, body.MaxQueryRows); err != nil {
-					utils.WriteError(w, http.StatusBadRequest, err.Error())
-					return
-				}
-				timeoutMs, maxRows := cfg.GetLimits()
-				sqlValidator.SetMaxRows(maxRows)
-				queryExecutor.SetTimeoutMs(timeoutMs)
+					if body.DatabaseURL != "" {
+						newPool, err := pools.SwapTargetPool(req.Context(), body.DatabaseURL)
+						if err != nil {
+							utils.WriteError(w, http.StatusBadRequest, err.Error())
+							return
+						}
+						if err := settingsStore.SetEncrypted(req.Context(), "target_database_url", body.DatabaseURL); err != nil {
+							utils.WriteError(w, http.StatusInternalServerError, "Failed to encrypt and save database URL")
+							return
+						}
+						activeTargetURL = body.DatabaseURL
+						schemaService.SetPool(newPool)
+						queryExecutor.SetPool(newPool)
+						if discovered, err := schemaService.DiscoverPublicTables(req.Context()); err == nil && len(discovered) > 0 {
+							sqlValidator.RefreshAllowlist(discovered)
+						}
+					}
 
-				dbName, _ := pools.GetDatabaseName(req.Context())
-				provider, model, geminiKey, openAIKey := cfg.GetAISettings()
-				utils.WriteJSON(w, http.StatusOK, map[string]any{
-					"ai_provider":       provider,
-					"ai_model":          model,
-					"query_timeout_ms":  timeoutMs,
-					"max_query_rows":    maxRows,
-					"database_name":     dbName,
-					"masked_db_url":     services.MaskDatabaseURL(activeTargetURL),
-					"has_gemini_key":    geminiKey != "",
-					"masked_gemini_key": services.MaskSecret(geminiKey),
-					"has_openai_key":    openAIKey != "",
-					"masked_openai_key": services.MaskSecret(openAIKey),
+					if body.GeminiAPIKey != "" {
+						if err := settingsStore.SetEncrypted(req.Context(), "gemini_api_key", body.GeminiAPIKey); err != nil {
+							utils.WriteError(w, http.StatusInternalServerError, "Failed to encrypt and save Gemini API key")
+							return
+						}
+					}
+					if body.OpenAIAPIKey != "" {
+						if err := settingsStore.SetEncrypted(req.Context(), "openai_api_key", body.OpenAIAPIKey); err != nil {
+							utils.WriteError(w, http.StatusInternalServerError, "Failed to encrypt and save OpenAI API key")
+							return
+						}
+					}
+					cfg.SetAIKeys(body.GeminiAPIKey, body.OpenAIAPIKey)
+
+					if err := cfg.UpdateRuntime(body.AIProvider, body.AIModel, body.QueryTimeoutMs, body.MaxQueryRows); err != nil {
+						utils.WriteError(w, http.StatusBadRequest, err.Error())
+						return
+					}
+					timeoutMs, maxRows := cfg.GetLimits()
+					sqlValidator.SetMaxRows(maxRows)
+					queryExecutor.SetTimeoutMs(timeoutMs)
+
+					dbName, _ := pools.GetDatabaseName(req.Context())
+					provider, model, geminiKey, openAIKey := cfg.GetAISettings()
+					utils.WriteJSON(w, http.StatusOK, map[string]any{
+						"ai_provider":       provider,
+						"ai_model":          model,
+						"query_timeout_ms":  timeoutMs,
+						"max_query_rows":    maxRows,
+						"database_name":     dbName,
+						"masked_db_url":     services.MaskDatabaseURL(activeTargetURL),
+						"has_gemini_key":    geminiKey != "",
+						"masked_gemini_key": services.MaskSecret(geminiKey),
+						"has_openai_key":    openAIKey != "",
+						"masked_openai_key": services.MaskSecret(openAIKey),
+					})
 				})
 			})
 		})

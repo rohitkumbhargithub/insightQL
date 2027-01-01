@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
 
-export type TourTab = 'dashboard' | 'workspace' | 'schema' | 'history' | 'settings';
+export type TourTab = 'dashboard' | 'workspace' | 'schema' | 'history' | 'reports' | 'settings';
 
 interface TourStep {
   title: string;

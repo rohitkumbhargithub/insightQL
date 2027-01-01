@@ -43,9 +43,10 @@ function sortColumnsForER(cols: ColumnInfo[]): ColumnInfo[] {
   });
 }
 
-function nodeHeight(table: TableSchema): number {
-  const shown = Math.min(table.columns.length, MAX_ER_COLS);
-  const extra = table.columns.length > MAX_ER_COLS ? 20 : 0;
+function nodeHeight(table: TableSchema, isExpanded: boolean): number {
+  const total = table.columns.length;
+  const shown = isExpanded ? total : Math.min(total, MAX_ER_COLS);
+  const extra = total > MAX_ER_COLS ? 22 : 0;
   return BOX_HEADER + shown * ROW_H + extra + 12;
 }
 
@@ -57,6 +58,7 @@ export default function SchemaExplorer(props: SchemaExplorerProps) {
   const [viewMode, setViewMode] = createSignal<'cards' | 'er' | 'metrics'>('cards');
   const [connectedOnly, setConnectedOnly] = createSignal(false);
   const [selectedTable, setSelectedTable] = createSignal<string | null>(null);
+  const [expandedTables, setExpandedTables] = createSignal<Record<string, boolean>>({});
   const [loading, setLoading] = createSignal(true);
   const [error, setError] = createSignal<string | null>(null);
 
@@ -112,6 +114,7 @@ export default function SchemaExplorer(props: SchemaExplorerProps) {
 
   const erLayout = () => {
     const list = filteredTables();
+    const expanded = expandedTables();
     const positions: Record<string, { x: number; y: number; h: number }> = {};
     let currentY = PAD;
     let maxRowWidth = PAD * 2 + BOX_WIDTH;
@@ -120,7 +123,7 @@ export default function SchemaExplorer(props: SchemaExplorerProps) {
       const rowTables = list.slice(i, i + GRID_COLS);
       let rowMaxH = 0;
       rowTables.forEach((tbl, colIdx) => {
-        const h = nodeHeight(tbl);
+        const h = nodeHeight(tbl, Boolean(expanded[tbl.table_name]));
         const x = PAD + colIdx * (BOX_WIDTH + GAP_X);
         positions[tbl.table_name] = { x, y: currentY, h };
         if (h > rowMaxH) rowMaxH = h;
@@ -350,7 +353,12 @@ export default function SchemaExplorer(props: SchemaExplorerProps) {
                     const pos = () => erLayout().positions[table.table_name] || { x: PAD, y: PAD, h: 120 };
                     const active = () => isTableConnected(table.table_name);
                     const isSel = () => selectedTable() === table.table_name;
-                    const sortedCols = () => sortColumnsForER(table.columns).slice(0, MAX_ER_COLS);
+                    const isExp = () => Boolean(expandedTables()[table.table_name]);
+                    const hasMore = () => table.columns.length > MAX_ER_COLS;
+                    const sortedCols = () => {
+                      const all = sortColumnsForER(table.columns);
+                      return isExp() ? all : all.slice(0, MAX_ER_COLS);
+                    };
                     const extraCount = () => Math.max(0, table.columns.length - MAX_ER_COLS);
 
                     return (
@@ -414,15 +422,23 @@ export default function SchemaExplorer(props: SchemaExplorerProps) {
                             </g>
                           )}
                         </For>
-                        <Show when={extraCount() > 0}>
+                        <Show when={hasMore()}>
                           <text
                             x="12"
                             y={pos().h - 10}
                             font-size="10.5"
-                            font-style="italic"
-                            fill="#6366f1"
+                            font-weight="600"
+                            fill="#4f46e5"
+                            class="cursor-pointer hover:underline"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setExpandedTables((prev) => ({
+                                ...prev,
+                                [table.table_name]: !prev[table.table_name],
+                              }));
+                            }}
                           >
-                            + {extraCount()} more columns…
+                            {isExp() ? '▲ Show less' : `+ ${extraCount()} more columns… (click to expand)`}
                           </text>
                         </Show>
                       </g>
